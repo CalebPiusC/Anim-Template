@@ -1,0 +1,19 @@
+# Large / regenerable local files
+assets/voices/*.onnx
+scratch/
+audio/master_raw.wav
+audio/master_audio.wav
+audio/vo_lines/
+
+# Duplicate large master video & split transfer chunks (keep 17MB 1080p demo MP4)
+output/What_If_The_Sun_Disappeared.mp4
+output/master_parts/
+
+# Third-party reference study frames from source ZIP (keep SKILL.md)
+guide/refs/
+
+# Python / OS noise
+__pycache__/
+*.pyc
+.DS_Store
+*.log

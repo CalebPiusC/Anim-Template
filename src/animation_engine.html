@@ -1,0 +1,1770 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>What If the Sun Suddenly Disappeared? — Ink Stickman Engine</title>
+<style>
+  @font-face {
+    font-family: 'MontserratEB';
+    src: url('../assets/fonts/Montserrat-ExtraBold.ttf') format('truetype');
+    font-weight: 800;
+    font-style: normal;
+  }
+  @font-face {
+    font-family: 'MontserratB';
+    src: url('../assets/fonts/Montserrat-Bold.ttf') format('truetype');
+    font-weight: 700;
+    font-style: normal;
+  }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #090D1C;
+    overflow: hidden;
+    width: 1080px;
+    height: 1920px;
+  }
+  canvas {
+    display: block;
+    width: 1080px;
+    height: 1920px;
+  }
+</style>
+</head>
+<body>
+<canvas id="stage" width="1080" height="1920"></canvas>
+<script>
+(() => {
+  const W = 1080, H = 1920;
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d');
+
+  // Offscreen buffers for dissolves, depth-of-field blur, and subtle paper grain
+  const bufA = document.createElement('canvas'); bufA.width = W; bufA.height = H;
+  const ctxA = bufA.getContext('2d');
+  const bufB = document.createElement('canvas'); bufB.width = W; bufB.height = H;
+  const ctxB = bufB.getContext('2d');
+
+  // Deterministic subtle paper/film grain overlay tile
+  const grainCanvas = document.createElement('canvas');
+  grainCanvas.width = 256; grainCanvas.height = 256;
+  const gctx = grainCanvas.getContext('2d');
+  const imgData = gctx.createImageData(256, 256);
+  let seed = 1337;
+  const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+  for (let i = 0; i < imgData.data.length; i += 4) {
+    const v = 110 + (rand() - 0.5) * 90;
+    imgData.data[i] = v; imgData.data[i+1] = v; imgData.data[i+2] = v;
+    imgData.data[i+3] = 16;
+  }
+  gctx.putImageData(imgData, 0, 0);
+  const grainPattern = ctx.createPattern(grainCanvas, 'repeat');
+
+  // Palette from ./01-ink-stickman/SKILL.md + dramatic solar-to-void contrast
+  const PAL = {
+    ink: '#1B1517',
+    face: '#F7F5F0',
+    faceCold: '#DFEDF5',
+    shirt: '#FFB017',
+    overalls: '#136DAE',
+    scarf: '#E03825',
+    cream: '#FFF3CF',
+    tealDark: '#135155',
+    tealBright: '#23857D',
+    awningRed: '#B72024',
+    awningCream: '#FFDEB1',
+    sunCore: '#FFF8D6',
+    sunGold: '#FFCF76',
+    sunAmber: '#ED9B42',
+    iceCyan: '#9DE3FF',
+    spaceDark: '#070B18',
+    winGold: '#FFD166',
+    earthOcean: '#2A7EC9',
+    earthLand: '#52A858',
+    earthIce: '#B7E1F7',
+  };
+
+  // Dynamic timeline loaded from vo_manifest.json (injected by render script or default)
+  let TIMELINE = {
+    total_duration: 57.92,
+    sun_vanish_t: 2.65,
+    lights_off_t: 15.95,
+    gravity_snap_t: 42.30,
+    scenes: {
+      1: { start: 0.00, end: 6.66 },
+      2: { start: 6.66, end: 17.44 },
+      3: { start: 17.44, end: 28.07 },
+      4: { start: 28.07, end: 36.15 },
+      5: { start: 36.15, end: 48.02 },
+      6: { start: 48.02, end: 57.92 },
+    },
+    captions: []
+  };
+
+  // Preloaded background illustration plates
+  const PLATES = {};
+  const PLATE_FILES = {
+    morning: '../assets/plates/bg_morning_street.jpg',
+    city: '../assets/plates/bg_city_twilight.jpg',
+    frozen: '../assets/plates/bg_frozen_street.jpg',
+    forest: '../assets/plates/bg_dark_forest.jpg',
+    space: '../assets/plates/bg_deep_space.jpg',
+    hill: '../assets/plates/bg_frozen_hill.jpg',
+  };
+
+  window.assetsReady = false;
+  let loadedCount = 0;
+  const totalPlates = Object.keys(PLATE_FILES).length;
+  for (const [k, src] of Object.entries(PLATE_FILES)) {
+    const img = new Image();
+    img.onload = () => { loadedCount++; if (loadedCount >= totalPlates) window.assetsReady = true; };
+    img.onerror = () => { console.error('Failed to load plate:', src); loadedCount++; if (loadedCount >= totalPlates) window.assetsReady = true; };
+    img.src = src;
+    PLATES[k] = img;
+  }
+
+  // Deterministic math helpers
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const lerp = (a, b, t) => a + (b - a) * clamp(t, 0, 1);
+  const easeOut = t => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+  const easeIn = t => Math.pow(clamp(t, 0, 1), 3);
+  const easeInOut = t => {
+    t = clamp(t, 0, 1);
+    return t < 0.5 ? 4*t*t*t : 1 - Math.pow(-2*t + 2, 3)/2;
+  };
+  const easeBack = t => {
+    t = clamp(t, 0, 1);
+    const c1 = 1.70158, c3 = c1 + 1;
+    return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+  };
+  const hash = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+
+  // Precomputed stars, snow, clouds, dust, city windows
+  const STARS = Array.from({ length: 140 }, (_, i) => ({
+    x: hash(i*1.3) * W, y: hash(i*2.1) * H * 0.72,
+    r: 1.0 + hash(i*3.7) * 2.4, p: hash(i*4.9) * Math.PI * 2,
+    hue: hash(i*5.3) > 0.7 ? '#CBE9FF' : '#FFFDF2'
+  }));
+
+  const SNOW = Array.from({ length: 110 }, (_, i) => ({
+    x: hash(i*7.1), y: hash(i*9.3),
+    s: 2.5 + hash(i*11.2) * 5.8,
+    sp: 0.14 + hash(i*13.4) * 0.24,
+    drift: 0.04 + hash(i*15.8) * 0.10,
+    phase: hash(i*17.6) * Math.PI * 2
+  }));
+
+  const LEAVES = Array.from({ length: 24 }, (_, i) => ({
+    x: hash(i*5.7) * W, y: hash(i*8.2) * H,
+    r: 10 + hash(i*3.1) * 14,
+    sp: 55 + hash(i*4.3) * 65,
+    ph: hash(i*6.9) * 6.28
+  }));
+
+  // Accurately mapped window rects matching bg_city_twilight.jpg building facades!
+  const CITY_WINDOWS = [];
+  // Center corner building (left & right faces)
+  const centerLeftX = [476, 514, 554], centerLeftY = [1252, 1326, 1396, 1468];
+  for (let r = 0; r < centerLeftY.length; r++) {
+    for (let c = 0; c < centerLeftX.length; c++) {
+      CITY_WINDOWS.push({ x: centerLeftX[c], y: centerLeftY[r] + c*10, w: 17, h: 34, skew: 0.22, tOff: 0.08 + hash(r*11+c*7)*0.88 });
+    }
+  }
+  const centerRightX = [608, 648, 686];
+  for (let r = 0; r < 4; r++) {
+    for (let c = 0; c < centerRightX.length; c++) {
+      CITY_WINDOWS.push({ x: centerRightX[c], y: 1278 + r*70 - c*12, w: 17, h: 32, skew: -0.24, tOff: 0.05 + hash(r*19+c*5)*0.90 });
+    }
+  }
+  // Left foreground building facade
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      CITY_WINDOWS.push({ x: 222 + c*64, y: 1480 + r*102 - c*18, w: 24, h: 48, skew: -0.28, tOff: 0.04 + hash(r*29+c*13)*0.92 });
+    }
+  }
+  // Distant cozy apartment block specks
+  for (let i = 0; i < 28; i++) {
+    CITY_WINDOWS.push({
+      x: 55 + hash(i*31.1)*970,
+      y: 1015 + hash(i*37.7)*145,
+      w: 8 + hash(i*41.3)*5,
+      h: 12 + hash(i*43.9)*8,
+      skew: 0,
+      tOff: 0.02 + hash(i*47.1)*0.95
+    });
+  }
+
+  // Draw background plate with cover scaling + camera zoom/pan
+  function drawPlate(c, img, opts = {}) {
+    if (!img || !img.complete || img.naturalWidth === 0) {
+      c.fillStyle = '#0B1022'; c.fillRect(0, 0, W, H); return;
+    }
+    const zoom = opts.zoom ?? 1.0;
+    const ox = opts.ox ?? 0; // camera pan px
+    const oy = opts.oy ?? 0;
+    const blur = opts.blur ?? 0;
+    const rot = opts.rot ?? 0;
+
+    c.save();
+    if (blur > 0.2) c.filter = `blur(${blur.toFixed(1)}px)`;
+    c.translate(W/2 + ox, H/2 + oy);
+    if (rot) c.rotate(rot);
+    c.scale(zoom, zoom);
+    const ir = img.naturalWidth / img.naturalHeight;
+    const cr = W / H;
+    let dw = W, dh = H;
+    if (ir > cr) { dw = H * ir; } else { dh = W / ir; }
+    c.drawImage(img, -dw/2, -dh/2, dw, dh);
+    c.restore();
+  }
+
+  // Draw hand-inked quadratic limb (SKILL.md: curve with root, bend control, endpoint; 4.3% head diameter)
+  function drawLimb(c, x0, y0, cx, cy, x1, y1, width, color = PAL.ink) {
+    c.save();
+    c.lineCap = 'round';
+    c.lineJoin = 'round';
+    c.strokeStyle = color;
+    c.lineWidth = width;
+    c.beginPath();
+    c.moveTo(x0, y0);
+    c.quadraticCurveTo(cx, cy, x1, y1);
+    c.stroke();
+    c.restore();
+  }
+
+  /**
+   * Draw protagonist "Pip" — strictly honoring ./01-ink-stickman/SKILL.md:
+   * - Head diameter H
+   * - Torso width = 0.77 * H
+   * - Leg length  = 1.10 * H
+   * - Limb stroke = 0.043 * H (minimum 4.5px for crisp visibility at 1080p)
+   * - Flexible curved limbs, warm face #F7F5F0, crisp ink #1B1517
+   * - Eyes move independently first -> head tilt -> shoulder lean -> arms/legs
+   * - 2-frame blink, dynamic clothing layers (winter scarf/beanie/coat), space visor
+   */
+  function drawPip(c, opts) {
+    const x = opts.x ?? 540;
+    const y = opts.y ?? 1200; // hip/ground anchor = feet center!
+    const H_D = opts.headD ?? 145;
+    const limbW = Math.max(4.5, H_D * 0.043 * 1.45); // slightly boldened for 1080p vertical clarity while honoring style
+    const strokeW = Math.max(3.5, H_D * 0.036);
+    const torsoW = H_D * 0.77;
+    const torsoH = H_D * 0.92;
+    const legLen = H_D * 1.10;
+    const headR = H_D / 2;
+    const breathe = Math.sin((opts.t ?? 0) * 2.4) * (H_D * 0.018);
+
+    const lean = opts.lean ?? 0;         // rad
+    const headTilt = opts.headTilt ?? 0; // rad
+    const eyeX = opts.eyeX ?? 0;         // -1..1
+    const eyeY = opts.eyeY ?? 0;         // -1..1
+    const pupilScale = opts.pupilScale ?? 1.0;
+    const expr = opts.expr ?? 'happy';   // happy, shocked, worried, cold, awe, curious
+    const blink = !!opts.blink;
+    const cold = opts.cold ?? 0;         // 0..1 face tint shift
+    const winter = !!opts.winter;
+    const helmet = !!opts.helmet;
+    const hairLift = opts.hairLift ?? 0; // independent hair lift (SKILL.md baker hat gag!)
+    const rimColor = opts.rimColor ?? null;
+    const silhouette = !!opts.silhouette;
+    const crouch = opts.crouch ?? 0;     // 0..1
+    const shiver = opts.shiver ?? 0;     // px shake
+    const facing = opts.facing ?? 1;     // 1 right, -1 left
+    const t = opts.t ?? 0;
+
+    // Optional contact shadow on ground
+    if (opts.shadow !== false && !helmet) {
+      c.save();
+      c.fillStyle = `rgba(11, 16, 30, ${opts.shadowAlpha ?? 0.30})`;
+      c.beginPath();
+      c.ellipse(x, y + 6, H_D * 0.72, H_D * 0.14, 0, 0, Math.PI * 2);
+      c.fill();
+      c.restore();
+    }
+
+    const sx = shiver ? Math.sin(t * 58) * shiver : 0;
+    const sy = shiver ? Math.cos(t * 47) * (shiver * 0.35) : 0;
+
+    c.save();
+    c.translate(x + sx, y + sy);
+    if (facing < 0) c.scale(-1, 1);
+
+    const hipY = -legLen * (1 - crouch * 0.36);
+    const hipL = [-torsoW * 0.24, hipY];
+    const hipR = [ torsoW * 0.24, hipY];
+
+    // Feet endpoints
+    const lFoot = opts.lFoot ?? [-torsoW * 0.32 - crouch * 18, 0];
+    const rFoot = opts.rFoot ?? [ torsoW * 0.30 + crouch * 32, 0];
+    const lKnee = opts.lKnee ?? [-torsoW * 0.36 - crouch * 48, hipY * 0.48 - crouch * 14];
+    const rKnee = opts.rKnee ?? [ torsoW * 0.34 + crouch * 52, hipY * 0.48 - crouch * 10];
+
+    const legColor = silhouette ? PAL.ink : PAL.ink;
+    drawLimb(c, hipL[0], hipL[1], lKnee[0], lKnee[1], lFoot[0], lFoot[1], limbW, legColor);
+    drawLimb(c, hipR[0], hipR[1], rKnee[0], rKnee[1], rFoot[0], rFoot[1], limbW, legColor);
+
+    // Simple ink shoes / boots
+    const shoeCol = silhouette ? PAL.ink : (winter ? '#3B2C28' : '#2B2326');
+    for (const [fx, fy] of [lFoot, rFoot]) {
+      c.fillStyle = shoeCol;
+      c.strokeStyle = PAL.ink;
+      c.lineWidth = strokeW * 0.85;
+      c.beginPath();
+      c.ellipse(fx + 10, fy - 4, H_D * 0.14, H_D * 0.068, 0, 0, Math.PI * 2);
+      c.fill(); c.stroke();
+    }
+
+    // Upper body rotates around hips
+    c.save();
+    c.translate(0, hipY + breathe);
+    c.rotate(lean + crouch * 0.28);
+
+    const shY = -torsoH;
+    const shL = [-torsoW * 0.46, shY + 14];
+    const shR = [ torsoW * 0.46, shY + 14];
+
+    // Arms (default or custom world-relative)
+    const lHand = opts.lHand ?? [-torsoW * 0.72, shY + torsoH * 0.78];
+    const lElbow = opts.lElbow ?? [-torsoW * 0.82, shY + torsoH * 0.42];
+    const rHand = opts.rHand ?? [ torsoW * 0.72, shY + torsoH * 0.78];
+    const rElbow = opts.rElbow ?? [ torsoW * 0.82, shY + torsoH * 0.42];
+
+    // Back arm (left) behind torso
+    drawLimb(c, shL[0], shL[1], lElbow[0], lElbow[1], lHand[0], lHand[1], limbW, PAL.ink);
+    if (!silhouette) {
+      c.fillStyle = winter ? PAL.scarf : PAL.face;
+      c.strokeStyle = PAL.ink; c.lineWidth = strokeW * 0.72;
+      c.beginPath(); c.arc(lHand[0], lHand[1], H_D * (winter ? 0.095 : 0.075), 0, Math.PI*2);
+      c.fill(); c.stroke();
+    }
+
+    // Torso (textured golden-amber shirt + steel-blue overalls from SKILL.md!)
+    c.save();
+    const tw = torsoW * (winter ? 1.16 : 1.0);
+    c.beginPath();
+    c.roundRect(-tw/2, shY, tw, torsoH + 14, [H_D*0.26, H_D*0.26, H_D*0.18, H_D*0.18]);
+    if (silhouette) {
+      c.fillStyle = PAL.ink;
+      c.fill();
+    } else if (winter) {
+      // Heavy puffy coat layered over golden shirt
+      const cg = c.createLinearGradient(-tw/2, shY, tw/2, shY);
+      cg.addColorStop(0, '#1B5A8C'); cg.addColorStop(0.55, '#136DAE'); cg.addColorStop(1, '#0C4673');
+      c.fillStyle = cg;
+      c.fill();
+      c.strokeStyle = PAL.ink; c.lineWidth = strokeW; c.stroke();
+      // Puffer quilt seams
+      c.strokeStyle = 'rgba(27,21,23,0.45)'; c.lineWidth = strokeW * 0.5;
+      for (let q = 1; q <= 2; q++) {
+        const qy = shY + torsoH * (q / 3);
+        c.beginPath(); c.moveTo(-tw/2 + 6, qy); c.quadraticCurveTo(0, qy + 8, tw/2 - 6, qy); c.stroke();
+      }
+      // Cream zipper stripe
+      c.fillStyle = PAL.cream;
+      c.fillRect(-4, shY + 6, 8, torsoH + 2);
+      c.strokeStyle = PAL.ink; c.lineWidth = strokeW * 0.45;
+      c.strokeRect(-4, shY + 6, 8, torsoH + 2);
+    } else {
+      // Signature SKILL.md golden-amber shirt + steel-blue overalls
+      c.fillStyle = PAL.shirt;
+      c.fill();
+      c.save();
+      c.clip();
+      // Subtle warm directional shadow on left edge
+      c.fillStyle = 'rgba(183, 86, 18, 0.22)';
+      c.fillRect(-tw/2, shY, tw*0.28, torsoH+14);
+      // Overalls lower bib
+      c.fillStyle = PAL.overalls;
+      c.fillRect(-tw/2, shY + torsoH*0.38, tw, torsoH*0.72);
+      // Overalls straps
+      const strW = tw * 0.16;
+      c.fillRect(-tw*0.31, shY - 2, strW, torsoH*0.44);
+      c.fillRect( tw*0.15, shY - 2, strW, torsoH*0.44);
+      c.strokeStyle = PAL.ink; c.lineWidth = strokeW * 0.55;
+      c.strokeRect(-tw*0.31, shY - 2, strW, torsoH*0.44);
+      c.strokeRect( tw*0.15, shY - 2, strW, torsoH*0.44);
+      // Bib seam + brass buttons
+      c.beginPath();
+      c.moveTo(-tw/2, shY + torsoH*0.38); c.lineTo(tw/2, shY + torsoH*0.38);
+      c.stroke();
+      c.fillStyle = PAL.sunGold;
+      for (const bx of [-tw*0.23, tw*0.23]) {
+        c.beginPath(); c.arc(bx, shY + torsoH*0.42, 6, 0, Math.PI*2); c.fill(); c.stroke();
+      }
+      // Front pocket stitching
+      c.strokeStyle = 'rgba(255,243,207,0.45)'; c.lineWidth = 2.5;
+      c.beginPath(); c.roundRect(-tw*0.17, shY + torsoH*0.54, tw*0.34, torsoH*0.22, 6); c.stroke();
+      c.restore();
+      c.strokeStyle = PAL.ink; c.lineWidth = strokeW; c.stroke();
+    }
+    if (rimColor && !silhouette) {
+      c.save();
+      c.strokeStyle = rimColor;
+      c.lineWidth = strokeW * 1.1;
+      c.beginPath();
+      c.moveTo(tw/2 - 3, shY + 12);
+      c.quadraticCurveTo(tw/2 + 2, shY + torsoH*0.5, tw/2 - 4, shY + torsoH);
+      c.stroke();
+      c.restore();
+    }
+    c.restore();
+
+    // Neck stem
+    c.fillStyle = silhouette ? PAL.ink : PAL.face;
+    c.strokeStyle = PAL.ink; c.lineWidth = strokeW * 0.85;
+    c.fillRect(-H_D*0.09, shY - H_D*0.14, H_D*0.18, H_D*0.19);
+    c.strokeRect(-H_D*0.09, shY - H_D*0.14, H_D*0.18, H_D*0.19);
+
+    // Winter scarf wrapped around neck with fluttering wind tail!
+    if (winter && !silhouette) {
+      const wave = Math.sin(t * 7.2) * (14 + (opts.wind ?? 1) * 14);
+      const wave2 = Math.cos(t * 5.8) * 10;
+      c.save();
+      c.fillStyle = PAL.scarf; c.strokeStyle = PAL.ink; c.lineWidth = strokeW * 0.85;
+      // Fluttering tail behind right shoulder
+      c.beginPath();
+      c.moveTo(-torsoW*0.18, shY + 2);
+      c.bezierCurveTo(-torsoW*0.75, shY + 10 + wave*0.4, -torsoW*1.05, shY + 46 + wave, -torsoW*1.48, shY + 34 + wave*1.15);
+      c.lineTo(-torsoW*1.42, shY + 66 + wave2 + wave*0.9);
+      c.bezierCurveTo(-torsoW*0.95, shY + 72 + wave*0.7, -torsoW*0.62, shY + 38, -torsoW*0.14, shY + 26);
+      c.closePath();
+      c.fill(); c.stroke();
+      // Cream stripe on scarf tail
+      c.strokeStyle = PAL.cream; c.lineWidth = 6;
+      c.beginPath();
+      c.moveTo(-torsoW*1.28, shY + 37 + wave*1.05);
+      c.lineTo(-torsoW*1.24, shY + 65 + wave*0.85 + wave2*0.6);
+      c.stroke();
+      // Neck wrap collar
+      c.fillStyle = PAL.scarf; c.strokeStyle = PAL.ink; c.lineWidth = strokeW * 0.9;
+      c.beginPath();
+      c.roundRect(-torsoW*0.45, shY - 12, torsoW*0.90, 34, 16);
+      c.fill(); c.stroke();
+      // Wrap texture lines
+      c.strokeStyle = 'rgba(27,21,23,0.45)'; c.lineWidth = 2.5;
+      c.beginPath(); c.moveTo(-torsoW*0.26, shY - 8); c.lineTo(-torsoW*0.18, shY + 18); c.stroke();
+      c.beginPath(); c.moveTo( torsoW*0.16, shY - 9); c.lineTo( torsoW*0.22, shY + 18); c.stroke();
+      c.restore();
+    }
+
+    // Head assembly (independent head tilt!)
+    c.save();
+    c.translate(0, shY - headR - H_D * 0.05);
+    c.rotate(headTilt);
+
+    // Optional soft warm/cyan rim glow behind head (study-048.jpg!)
+    if (rimColor && !silhouette) {
+      c.save();
+      c.strokeStyle = rimColor;
+      c.lineWidth = strokeW * 2.1;
+      c.beginPath();
+      c.arc(0, 0, headR + 2, -Math.PI * 0.72, Math.PI * 0.18);
+      c.stroke();
+      c.restore();
+    }
+
+    // Head fill (warm #F7F5F0 shifting slightly cooler when freezing)
+    const faceFill = silhouette ? PAL.ink : (cold > 0 ? mixHex(PAL.face, PAL.faceCold, cold * 0.75) : PAL.face);
+    c.fillStyle = faceFill;
+    c.strokeStyle = PAL.ink;
+    c.lineWidth = strokeW * 1.15;
+    c.beginPath();
+    c.ellipse(0, 0, headR * 1.02, headR * 0.98, 0, 0, Math.PI * 2);
+    c.fill(); c.stroke();
+
+    // Subtle ink-comic ear on left side
+    if (!silhouette) {
+      c.fillStyle = faceFill;
+      c.beginPath();
+      c.ellipse(-headR * 0.98, headR * 0.06, headR * 0.14, headR * 0.22, -0.1, 0, Math.PI*2);
+      c.fill(); c.stroke();
+    }
+
+    // Expressive ink hair tuft (lifts independently on shock like SKILL.md baker hat!)
+    if (!winter || helmet) {
+      c.save();
+      c.translate(0, -hairLift);
+      c.strokeStyle = PAL.ink; c.lineWidth = strokeW * 1.05; c.lineCap = 'round';
+      c.beginPath();
+      c.moveTo(-headR*0.18, -headR*0.92);
+      c.quadraticCurveTo(-headR*0.32, -headR*1.26, headR*0.02, -headR*1.12);
+      c.quadraticCurveTo(headR*0.28, -headR*1.32, headR*0.22, -headR*0.93);
+      c.stroke();
+      c.restore();
+    }
+
+    // Winter knit beanie (#FFF3CF cream cuff + #E03825 crimson cap!) — hidden inside space helmet
+    if (winter && !helmet && !silhouette) {
+      c.save();
+      c.translate(0, -hairLift * 0.6);
+      c.fillStyle = PAL.scarf; c.strokeStyle = PAL.ink; c.lineWidth = strokeW;
+      c.beginPath();
+      c.arc(0, -headR*0.20, headR*1.04, Math.PI*1.02, -Math.PI*0.02);
+      c.closePath();
+      c.fill(); c.stroke();
+      // Cream knitted cuff band
+      c.fillStyle = PAL.cream;
+      c.beginPath();
+      c.roundRect(-headR*1.08, -headR*0.44, headR*2.16, headR*0.30, 14);
+      c.fill(); c.stroke();
+      // Ribbed lines
+      c.strokeStyle = 'rgba(27,21,23,0.35)'; c.lineWidth = 2.4;
+      for (let i = -4; i <= 4; i++) {
+        c.beginPath(); c.moveTo(i*headR*0.21, -headR*0.42); c.lineTo(i*headR*0.21, -headR*0.16); c.stroke();
+      }
+      // Pom-pom
+      c.fillStyle = PAL.cream; c.strokeStyle = PAL.ink; c.lineWidth = strokeW * 0.9;
+      c.beginPath(); c.arc(0, -headR*1.30, headR*0.22, 0, Math.PI*2); c.fill(); c.stroke();
+      c.restore();
+    }
+
+    // Face features (eyes lead movement!)
+    if (!silhouette) {
+      const fOffX = headR * 0.14; // slight 3/4 charm
+      const eyeYPos = -headR * 0.05;
+      const eyeSep = headR * 0.34;
+      const eRadX = headR * 0.135 * (expr === 'shocked' ? 1.32 : (expr === 'awe' ? 1.18 : 1.0));
+      const eRadY = headR * 0.185 * (expr === 'shocked' ? 1.36 : (expr === 'awe' ? 1.24 : 1.0));
+
+      // Rosy cheeks (warm morning or chilly winter!)
+      if (cold > 0.25 || expr === 'happy') {
+        c.fillStyle = cold > 0.25 ? `rgba(120,185,235,${0.25 + cold*0.28})` : 'rgba(235,120,95,0.28)';
+        c.beginPath(); c.ellipse(fOffX - eyeSep - 8, headR*0.22, headR*0.16, headR*0.09, 0, 0, Math.PI*2); c.fill();
+        c.beginPath(); c.ellipse(fOffX + eyeSep + 8, headR*0.22, headR*0.16, headR*0.09, 0, 0, Math.PI*2); c.fill();
+      }
+
+      // Eyes (2-frame crisp blink!)
+      for (const side of [-1, 1]) {
+        const ex = fOffX + side * eyeSep;
+        const ey = eyeYPos;
+        if (blink) {
+          c.strokeStyle = PAL.ink; c.lineWidth = strokeW * 1.1; c.lineCap = 'round';
+          c.beginPath(); c.moveTo(ex - eRadX, ey + 2); c.quadraticCurveTo(ex, ey + 8, ex + eRadX, ey + 2); c.stroke();
+        } else {
+          // Crisp sclera oval
+          c.fillStyle = '#FFFFFF';
+          c.strokeStyle = PAL.ink; c.lineWidth = strokeW * 0.8;
+          c.beginPath(); c.ellipse(ex, ey, eRadX, eRadY, 0, 0, Math.PI*2); c.fill(); c.stroke();
+          // Pupil displaced by eyeX/eyeY
+          const px = ex + eyeX * eRadX * 0.45;
+          const py = ey + eyeY * eRadY * 0.45;
+          const pR = Math.max(3.5, headR * 0.088 * pupilScale);
+          c.fillStyle = PAL.ink;
+          c.beginPath(); c.arc(px, py, pR, 0, Math.PI*2); c.fill();
+          // Bright catchlight glint (starlight sparkle in awe/shock!)
+          c.fillStyle = '#FFFFFF';
+          c.beginPath(); c.arc(px - pR*0.32, py - pR*0.34, Math.max(1.8, pR*0.38), 0, Math.PI*2); c.fill();
+          if (expr === 'awe') {
+            c.beginPath(); c.arc(px + pR*0.38, py + pR*0.28, Math.max(1.2, pR*0.22), 0, Math.PI*2); c.fill();
+          }
+        }
+      }
+
+      // Eyebrows
+      c.strokeStyle = PAL.ink; c.lineWidth = strokeW * 1.08; c.lineCap = 'round';
+      for (const side of [-1, 1]) {
+        const bx = fOffX + side * eyeSep;
+        let by = eyeYPos - eRadY - headR*0.14;
+        let ang = 0, arch = -headR*0.06;
+        if (expr === 'shocked') { by -= headR*0.16; arch = -headR*0.12; }
+        else if (expr === 'worried' || expr === 'cold') { ang = side * 0.28; arch = -headR*0.04; by -= 2; }
+        else if (expr === 'awe') { by -= headR*0.08; ang = side * 0.14; arch = -headR*0.08; }
+        else if (expr === 'curious') { if (side > 0) by -= headR*0.11; ang = side * 0.12; }
+        else if (expr === 'happy') { arch = -headR*0.09; }
+
+        c.save();
+        c.translate(bx, by);
+        c.rotate(ang);
+        c.beginPath();
+        c.moveTo(-headR*0.16, 0);
+        c.quadraticCurveTo(0, arch, headR*0.16, 0);
+        c.stroke();
+        c.restore();
+      }
+
+      // Mouth shapes
+      const mx = fOffX, my = headR * 0.42;
+      c.strokeStyle = PAL.ink; c.lineWidth = strokeW * 0.95; c.lineCap = 'round';
+      if (expr === 'happy') {
+        c.beginPath();
+        c.moveTo(mx - headR*0.22, my - 4);
+        c.quadraticCurveTo(mx, my + headR*0.24, mx + headR*0.24, my - 6);
+        c.stroke();
+      } else if (expr === 'shocked') {
+        c.fillStyle = '#3A1920';
+        c.beginPath();
+        c.ellipse(mx, my + 4, headR*0.18, headR*0.25, 0, 0, Math.PI*2);
+        c.fill(); c.stroke();
+      } else if (expr === 'cold') {
+        // Wavy chattering teeth line
+        c.fillStyle = '#FFFFFF';
+        c.beginPath();
+        c.roundRect(mx - headR*0.22, my - 6, headR*0.44, headR*0.16, 7);
+        c.fill(); c.stroke();
+        c.lineWidth = 2;
+        for (let z = -1; z <= 1; z++) {
+          c.beginPath(); c.moveTo(mx + z*headR*0.09, my - 6); c.lineTo(mx + z*headR*0.09, my + headR*0.10); c.stroke();
+        }
+      } else if (expr === 'worried') {
+        c.beginPath();
+        c.moveTo(mx - headR*0.18, my + 8);
+        c.quadraticCurveTo(mx, my - headR*0.12, mx + headR*0.18, my + 8);
+        c.stroke();
+      } else if (expr === 'awe') {
+        c.fillStyle = '#3A1920';
+        c.beginPath();
+        c.ellipse(mx, my + 4, headR*0.10, headR*0.13, 0, 0, Math.PI*2);
+        c.fill(); c.stroke();
+      } else {
+        c.beginPath(); c.moveTo(mx - headR*0.14, my + 2); c.quadraticCurveTo(mx, my + 6, mx + headR*0.14, my); c.stroke();
+      }
+
+      // Sweat drop on shock/worry (classic SKILL.md cue!)
+      if (opts.sweat) {
+        c.save();
+        c.fillStyle = '#9DE3FF'; c.strokeStyle = PAL.ink; c.lineWidth = 2.8;
+        const sx2 = -headR*0.64, sy2 = -headR*0.32 + Math.sin(t*6)*4;
+        c.beginPath();
+        c.moveTo(sx2, sy2 - 14);
+        c.quadraticCurveTo(sx2 + 12, sy2 + 6, sx2, sy2 + 12);
+        c.quadraticCurveTo(sx2 - 12, sy2 + 6, sx2, sy2 - 14);
+        c.fill(); c.stroke();
+        c.restore();
+      }
+    }
+
+    // Clear glass astronaut visor helmet (Scene 5 space shot!)
+    if (helmet) {
+      c.save();
+      const hr = headR * 1.38;
+      // Outer glass bubble
+      const hg = c.createRadialGradient(-hr*0.28, -hr*0.32, hr*0.1, 0, 0, hr);
+      hg.addColorStop(0, 'rgba(205, 238, 255, 0.28)');
+      hg.addColorStop(0.7, 'rgba(110, 175, 240, 0.14)');
+      hg.addColorStop(1, 'rgba(155, 225, 255, 0.55)');
+      c.fillStyle = hg;
+      c.strokeStyle = PAL.iceCyan;
+      c.lineWidth = 4.5;
+      c.beginPath(); c.arc(0, 0, hr, 0, Math.PI*2); c.fill(); c.stroke();
+      // Crisp hand-drawn ink outer rim
+      c.strokeStyle = PAL.ink; c.lineWidth = 3;
+      c.beginPath(); c.arc(0, 0, hr + 3, 0, Math.PI*2); c.stroke();
+      // Curved window specular reflection
+      c.strokeStyle = 'rgba(255,255,255,0.68)'; c.lineWidth = 7; c.lineCap = 'round';
+      c.beginPath(); c.arc(-hr*0.1, -hr*0.05, hr*0.72, -Math.PI*0.82, -Math.PI*0.48); c.stroke();
+      // Neck collar ring
+      c.fillStyle = '#D5DEE8'; c.strokeStyle = PAL.ink; c.lineWidth = strokeW;
+      c.beginPath(); c.roundRect(-hr*0.66, hr*0.68, hr*1.32, 24, 12); c.fill(); c.stroke();
+      c.restore();
+    }
+
+    c.restore(); // end head
+
+    // Front arm (right) in front of torso
+    drawLimb(c, shR[0], shR[1], rElbow[0], rElbow[1], rHand[0], rHand[1], limbW, PAL.ink);
+    if (!silhouette) {
+      c.fillStyle = winter ? PAL.scarf : PAL.face;
+      c.strokeStyle = PAL.ink; c.lineWidth = strokeW * 0.72;
+      c.beginPath(); c.arc(rHand[0], rHand[1], H_D * (winter ? 0.095 : 0.075), 0, Math.PI*2);
+      c.fill(); c.stroke();
+    }
+
+    // Optional prop attached to RIGHT HAND endpoint in world space (SKILL.md!)
+    if (opts.mug) {
+      c.save();
+      c.translate(rHand[0] + 10, rHand[1] - 4);
+      c.rotate(opts.mugTilt ?? 0);
+      c.fillStyle = PAL.cream; c.strokeStyle = PAL.ink; c.lineWidth = 4;
+      c.beginPath(); c.roundRect(-14, -22, 34, 42, 6); c.fill(); c.stroke();
+      // Mug stripe
+      c.fillStyle = PAL.awningRed; c.fillRect(-12, -4, 30, 8);
+      // Handle
+      c.strokeStyle = PAL.ink; c.lineWidth = 4.5;
+      c.beginPath(); c.arc(21, -2, 10, -Math.PI/2, Math.PI/2); c.stroke();
+      // Gentle curling steam when warm!
+      if ((opts.steam ?? 1) > 0.05) {
+        c.strokeStyle = `rgba(255,252,240,${0.7 * opts.steam})`;
+        c.lineWidth = 3.5; c.lineCap = 'round';
+        for (let k = -1; k <= 1; k++) {
+          const sx3 = k * 9 + 2;
+          const drift = Math.sin(t * 3.5 + k * 2) * 8;
+          c.beginPath();
+          c.moveTo(sx3, -28);
+          c.bezierCurveTo(sx3 + drift, -48, sx3 - drift, -66, sx3 + drift*0.6, -86);
+          c.stroke();
+        }
+      }
+      c.restore();
+    }
+
+    // Shiver motion lines around body
+    if (shiver > 2.5) {
+      c.save();
+      c.strokeStyle = 'rgba(205,238,255,0.75)'; c.lineWidth = 3.5; c.lineCap = 'round';
+      for (const side of [-1, 1]) {
+        const jx = side * (tw * 0.85);
+        c.beginPath(); c.moveTo(jx, shY + 20); c.quadraticCurveTo(jx + side*12, shY + 45, jx, shY + 70); c.stroke();
+        c.beginPath(); c.moveTo(jx + side*18, shY + 34); c.quadraticCurveTo(jx + side*28, shY + 52, jx + side*16, shY + 74); c.stroke();
+      }
+      c.restore();
+    }
+
+    c.restore(); // end upper body
+    c.restore(); // end character root
+  }
+
+  // Helper to linearly blend hex colors
+  function mixHex(a, b, t) {
+    t = clamp(t, 0, 1);
+    const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
+    const ar = (pa>>16)&255, ag = (pa>>8)&255, ab = pa&255;
+    const br = (pb>>16)&255, bg = (pb>>8)&255, bb = pb&255;
+    const r = Math.round(ar + (br-ar)*t), g = Math.round(ag + (bg-ag)*t), bl = Math.round(ab + (bb-ab)*t);
+    return `rgb(${r},${g},${bl})`;
+  }
+
+  // Draw glowing stylized hand-inked Sun
+  function drawSun(c, x, y, r, t, scale = 1.0, alpha = 1.0) {
+    if (alpha <= 0.01 || scale <= 0.01) return;
+    c.save();
+    c.globalAlpha = alpha;
+    c.translate(x, y);
+    c.scale(scale, scale);
+
+    // Warm outer atmospheric corona glow
+    const g1 = c.createRadialGradient(0, 0, r*0.5, 0, 0, r*4.6);
+    g1.addColorStop(0, 'rgba(255, 224, 130, 0.72)');
+    g1.addColorStop(0.35, 'rgba(255, 176, 52, 0.30)');
+    g1.addColorStop(1, 'rgba(255, 150, 30, 0)');
+    c.fillStyle = g1;
+    c.beginPath(); c.arc(0, 0, r*4.6, 0, Math.PI*2); c.fill();
+
+    // Gently rotating hand-inked sun rays
+    c.save();
+    c.rotate(t * 0.14);
+    c.strokeStyle = 'rgba(255, 232, 165, 0.55)';
+    c.lineWidth = 6; c.lineCap = 'round';
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const len = r * (1.35 + (i % 2) * 0.25 + Math.sin(t * 3 + i) * 0.06);
+      c.beginPath();
+      c.moveTo(Math.cos(a) * r * 1.14, Math.sin(a) * r * 1.14);
+      c.lineTo(Math.cos(a) * len, Math.sin(a) * len);
+      c.stroke();
+    }
+    c.restore();
+
+    // Sun body
+    const sg = c.createRadialGradient(-r*0.2, -r*0.2, r*0.1, 0, 0, r);
+    sg.addColorStop(0, '#FFFDF0');
+    sg.addColorStop(0.6, '#FFD26A');
+    sg.addColorStop(1, '#ED8F32');
+    c.fillStyle = sg;
+    c.strokeStyle = 'rgba(237, 143, 50, 0.85)';
+    c.lineWidth = 5;
+    c.beginPath(); c.arc(0, 0, r, 0, Math.PI*2); c.fill(); c.stroke();
+    c.restore();
+  }
+
+  // Draw hand-inked stylized Earth (warm sunlit vs frozen dark)
+  function drawEarth(c, x, y, r, opts = {}) {
+    const freeze = clamp(opts.freeze ?? 0, 0, 1);
+    const darkSide = clamp(opts.darkSide ?? 0, 0, 1); // 0 fully lit, 1 deep shadow hemisphere
+    const rot = opts.rot ?? 0;
+
+    c.save();
+    c.translate(x, y);
+
+    // Atmospheric rim glow
+    const glowCol = freeze > 0.5 ? `rgba(140, 205, 245, ${0.42 - darkSide*0.18})` : `rgba(110, 195, 255, ${0.52 - darkSide*0.12})`;
+    const ag = c.createRadialGradient(0, 0, r*0.85, 0, 0, r*1.38);
+    ag.addColorStop(0, glowCol); ag.addColorStop(1, 'rgba(90,170,255,0)');
+    c.fillStyle = ag;
+    c.beginPath(); c.arc(0, 0, r*1.38, 0, Math.PI*2); c.fill();
+
+    c.save();
+    c.beginPath(); c.arc(0, 0, r, 0, Math.PI*2); c.clip();
+
+    // Ocean base
+    c.fillStyle = mixHex('#2A7EC9', '#12263F', freeze * 0.88);
+    c.fillRect(-r, -r, r*2, r*2);
+
+    // Stylized drifting ink continents
+    const landCol = mixHex('#56AE5E', '#A8CBE0', freeze * 0.82);
+    c.fillStyle = landCol;
+    c.strokeStyle = 'rgba(27,21,23,0.45)'; c.lineWidth = 2.5;
+    const off = Math.sin(rot) * r * 0.28;
+    const shapes = [
+      [[-0.55, -0.35], [-0.15, -0.52], [0.12, -0.18], [-0.08, 0.14], [-0.48, 0.06]],
+      [[0.22, -0.45], [0.68, -0.25], [0.76, 0.18], [0.35, 0.34], [0.14, 0.02]],
+      [[-0.36, 0.34], [0.05, 0.32], [0.18, 0.68], [-0.22, 0.72]],
+    ];
+    for (const pts of shapes) {
+      c.beginPath();
+      pts.forEach(([px, py], i) => {
+        const vx = px * r + off, vy = py * r;
+        if (i === 0) c.moveTo(vx, vy); else c.lineTo(vx, vy);
+      });
+      c.closePath(); c.fill(); c.stroke();
+    }
+
+    // Soft swirling clouds
+    c.fillStyle = `rgba(255,255,255,${lerp(0.45, 0.22, freeze)})`;
+    c.beginPath(); c.ellipse(-r*0.2 + off*0.6, -r*0.18, r*0.42, r*0.10, -0.18, 0, Math.PI*2); c.fill();
+    c.beginPath(); c.ellipse( r*0.25 - off*0.4,  r*0.28, r*0.36, r*0.09,  0.14, 0, Math.PI*2); c.fill();
+
+    // Night-side terminator shadow (lit from left where Sun sits!)
+    if (darkSide > 0.01) {
+      const sg = c.createLinearGradient(-r, 0, r, 0);
+      sg.addColorStop(0, `rgba(6, 10, 22, ${lerp(0.0, 0.72, darkSide)})`);
+      sg.addColorStop(0.55, `rgba(6, 10, 22, ${lerp(0.35, 0.88, darkSide)})`);
+      sg.addColorStop(1, `rgba(6, 10, 22, ${lerp(0.68, 0.96, darkSide)})`);
+      c.fillStyle = sg;
+      c.fillRect(-r, -r, r*2, r*2);
+    }
+
+    // Faint warm golden city-light specks on dark side before freeze
+    if (freeze < 0.75) {
+      c.fillStyle = `rgba(255,215,105,${(1 - freeze*1.2) * 0.85})`;
+      for (let i = 0; i < 16; i++) {
+        const cx = (hash(i*3.9)*0.8 + 0.05) * r, cy = (hash(i*6.1)*1.1 - 0.55) * r;
+        c.beginPath(); c.arc(cx, cy, 2.2, 0, Math.PI*2); c.fill();
+      }
+    }
+
+    c.restore();
+
+    // Outer crisp ink rim
+    c.strokeStyle = PAL.ink; c.lineWidth = Math.max(3, r * 0.045);
+    c.beginPath(); c.arc(0, 0, r, 0, Math.PI*2); c.stroke();
+    // Ice crescent rim highlight
+    c.strokeStyle = freeze > 0.4 ? 'rgba(175,230,255,0.65)' : 'rgba(255,246,214,0.58)';
+    c.lineWidth = 3.5;
+    c.beginPath(); c.arc(0, 0, r - 3, Math.PI * 0.65, Math.PI * 1.38); c.stroke();
+    c.restore();
+  }
+
+  // Soft stylized ink clouds drifting slowly
+  function drawCloud(c, x, y, s, color = 'rgba(255,248,232,0.85)', stroke = 'rgba(27,21,23,0.18)') {
+    c.save();
+    c.translate(x, y); c.scale(s, s);
+    c.fillStyle = color; c.strokeStyle = stroke; c.lineWidth = 2.5;
+    c.beginPath();
+    c.moveTo(-75, 18);
+    c.bezierCurveTo(-90, -10, -52, -32, -30, -22);
+    c.bezierCurveTo(-18, -54, 28, -54, 42, -22);
+    c.bezierCurveTo(78, -26, 98, 4, 72, 18);
+    c.closePath();
+    c.fill(); c.stroke();
+    c.restore();
+  }
+
+  // Breath puff rising in cold winter scenes
+  function drawBreathPuff(c, x, y, t, period = 2.1) {
+    const p = (t % period) / period;
+    if (p > 0.85) return;
+    const u = p / 0.85;
+    const alpha = Math.sin(u * Math.PI) * 0.68;
+    const px = x + u * 54;
+    const py = y - u * 44;
+    c.save();
+    c.fillStyle = `rgba(225,242,255,${alpha})`;
+    c.strokeStyle = `rgba(27,21,23,${alpha * 0.28})`;
+    c.lineWidth = 2;
+    c.beginPath(); c.arc(px, py, 8 + u*16, 0, Math.PI*2); c.fill(); c.stroke();
+    c.beginPath(); c.arc(px + 14, py - 8, 5 + u*11, 0, Math.PI*2); c.fill();
+    c.restore();
+  }
+
+  // Crisp subtle info badge (used sparingly for key scientific cues)
+  function drawBadge(c, text, sub, x, y, alpha = 1.0, accent = PAL.sunGold) {
+    if (alpha <= 0.01) return;
+    c.save();
+    c.globalAlpha = alpha;
+    c.font = "800 30px 'MontserratEB', sans-serif";
+    const w1 = c.measureText(text).width;
+    c.font = "700 22px 'MontserratB', sans-serif";
+    const w2 = sub ? c.measureText(sub).width : 0;
+    const bw = Math.max(w1, w2) + 52;
+    const bh = sub ? 86 : 58;
+    c.fillStyle = 'rgba(11, 16, 32, 0.84)';
+    c.strokeStyle = accent;
+    c.lineWidth = 3.5;
+    c.beginPath(); c.roundRect(x - bw/2, y - bh/2, bw, bh, 18); c.fill(); c.stroke();
+
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillStyle = '#FFFFFF';
+    c.font = "800 30px 'MontserratEB', sans-serif";
+    c.fillText(text, x, sub ? y - 14 : y);
+    if (sub) {
+      c.fillStyle = accent;
+      c.font = "700 21px 'MontserratB', sans-serif";
+      c.fillText(sub, x, y + 20);
+    }
+    c.restore();
+  }
+
+  // Corner creeping frost crystals for Scene 3
+  function drawFrostOverlay(c, amt) {
+    if (amt <= 0.01) return;
+    c.save();
+    const grad = c.createRadialGradient(W/2, H/2, W*0.26, W/2, H/2, H*0.62);
+    grad.addColorStop(0, 'rgba(160,220,255,0)');
+    grad.addColorStop(0.72, `rgba(145,212,250,${amt * 0.14})`);
+    grad.addColorStop(1, `rgba(195,238,255,${amt * 0.54})`);
+    c.fillStyle = grad;
+    c.fillRect(0, 0, W, H);
+
+    // Jagged ink-frost crystal tendrils in corners
+    c.strokeStyle = `rgba(225,248,255,${amt * 0.65})`;
+    c.lineWidth = 3;
+    const corners = [[0,0,1,1],[W,0,-1,1],[0,H,1,-1],[W,H,-1,-1]];
+    for (const [cx, cy, dx, dy] of corners) {
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * (Math.PI/2) + 0.08;
+        const len = (110 + (i%2)*85) * amt;
+        const ex = cx + Math.cos(ang)*len*dx, ey = cy + Math.sin(ang)*len*dy;
+        c.beginPath(); c.moveTo(cx, cy); c.lineTo(ex, ey); c.stroke();
+        // Little crystal fork
+        const mx = (cx + ex)*0.55, my = (cy + ey)*0.55;
+        c.beginPath(); c.moveTo(mx, my); c.lineTo(mx + Math.cos(ang+0.55)*34*amt*dx, my + Math.sin(ang+0.55)*34*amt*dy); c.stroke();
+      }
+    }
+    c.restore();
+  }
+
+  // Stylized drifting snow
+  function drawSnow(c, t, amt = 1.0, windX = 1.0) {
+    if (amt <= 0.01) return;
+    c.save();
+    for (const f of SNOW) {
+      const x = ((f.x * W + t * (90 * windX * f.drift * 8) + Math.sin(t*2 + f.phase)*26) % (W + 40) + (W + 40)) % (W + 40) - 20;
+      const y = ((f.y * H + t * (f.sp * 640)) % (H + 40)) - 20;
+      c.fillStyle = `rgba(232,246,255,${amt * (0.45 + 0.4*(f.s/8))})`;
+      c.beginPath(); c.arc(x, y, f.s, 0, Math.PI*2); c.fill();
+    }
+    c.restore();
+  }
+
+  // Subtle starfield twinkle
+  function drawStars(c, t, alpha = 1.0) {
+    if (alpha <= 0.01) return;
+    c.save();
+    for (const s of STARS) {
+      const tw = 0.55 + 0.45 * Math.sin(t * 2.2 + s.p);
+      c.globalAlpha = alpha * tw;
+      c.fillStyle = s.hue;
+      c.beginPath(); c.arc(s.x, s.y, s.r, 0, Math.PI*2); c.fill();
+    }
+    c.restore();
+  }
+
+  // ===================== SCENE RENDERERS =====================
+
+  // SCENE 1: THE IMPOSSIBLE MORNING (0.00 -> 6.66s)
+  function renderScene1(c, t) {
+    const s = TIMELINE.scenes[1];
+    const vanishT = TIMELINE.sun_vanish_t; // 2.65s!
+    const after = t - vanishT;             // negative before vanish, positive after
+    const darken = easeOut(after / 1.85);  // smooth eerie darkness sweep!
+
+    // Camera: low warm morning drift -> snappy shock punch-in after vanish!
+    const preZoom = lerp(1.03, 1.07, clamp(t / vanishT, 0, 1));
+    const shockZoom = after > 0 ? easeOut(after / 0.85) * 0.16 : 0;
+    const shake = after > 0 && after < 0.35 ? (1 - after/0.35) * 14 * Math.sin(t * 85) : 0;
+    drawPlate(c, PLATES.morning, { zoom: preZoom + shockZoom, ox: shake, oy: shake * 0.5 + (after > 0 ? easeOut(after/1.8)*30 : 0) });
+
+    // Clouds drifting slowly across open sky
+    const cloudCol = after > 0 ? mixHex('#FFF6E0', '#212D48', darken * 0.92) : 'rgba(255,248,232,0.88)';
+    drawCloud(c, 220 + t*16, 430, 1.05, cloudCol);
+    drawCloud(c, 810 + t*11, 560, 0.88, cloudCol);
+
+    // Radiant Sun pulsing in sky -> INSTANT VANISH AT t = vanishT!
+    if (after < 0) {
+      drawSun(c, 740, 390, 96, t, 1.0 + Math.sin(t*2.4)*0.025, 1.0);
+    } else {
+      // Dramatic ink-black implosion shockwave ring!
+      const sw = clamp(after / 0.55, 0, 1);
+      if (sw < 1) {
+        c.save();
+        c.strokeStyle = `rgba(255,248,214,${(1 - sw) * 0.92})`;
+        c.lineWidth = lerp(24, 3, sw);
+        c.beginPath(); c.arc(740, 390, lerp(92, 640, easeOut(sw)), 0, Math.PI*2); c.stroke();
+        // Tiny collapsing dark core
+        if (after < 0.16) {
+          c.fillStyle = PAL.ink;
+          c.beginPath(); c.arc(740, 390, lerp(96, 8, after/0.16), 0, Math.PI*2); c.fill();
+        }
+        c.restore();
+      }
+      // Subtle empty ghost halo + appearing stars in the darkened sky
+      drawStars(c, t, easeInOut((after - 0.55) / 2.2) * 0.88);
+    }
+
+    // Warm morning diagonal sunbeam shafts before vanish
+    if (after < 0.25) {
+      const ba = after < 0 ? 0.18 : 0.18 * (1 - after/0.25);
+      c.save();
+      c.fillStyle = `rgba(255, 228, 150, ${ba})`;
+      c.beginPath();
+      c.moveTo(640, 320); c.lineTo(860, 320); c.lineTo(520, H); c.lineTo(-40, H);
+      c.closePath(); c.fill();
+      c.restore();
+    }
+
+    // Darkness wash as morning sunlight drains away
+    if (darken > 0.01) {
+      const dg = c.createLinearGradient(0, 0, 0, H);
+      dg.addColorStop(0, `rgba(7, 11, 26, ${darken * 0.86})`);
+      dg.addColorStop(0.65, `rgba(11, 18, 38, ${darken * 0.72})`);
+      dg.addColorStop(1, `rgba(9, 13, 28, ${darken * 0.68})`);
+      c.fillStyle = dg;
+      c.fillRect(0, 0, W, H);
+    }
+
+    // Pip animation — EXACT SKILL.md movement sequence:
+    // 1. Eyes snap upward FIRST (2.68s)
+    // 2. Head tilts up & hair lifts (2.82s)
+    // 3. Shoulders tense & mug hand freezes/tilts (3.02s)
+    // 4. Pause on shocked expression!
+    const eyesUp = easeOut((after - 0.03) / 0.16);
+    const headUp = easeOut((after - 0.16) / 0.28);
+    const bodyStiff = easeOut((after - 0.30) / 0.32);
+
+    const isBlink = (t > 1.32 && t < 1.40); // crisp 2-frame-feel blink before shock
+    const sip = after < 0 ? Math.sin(clamp((t - 0.6)/1.4, 0, 1) * Math.PI) : 0;
+
+    let expr = 'happy';
+    if (after >= 0.08 && after < 0.28) expr = 'curious';
+    else if (after >= 0.28) expr = 'shocked';
+
+    const mugHand = after < 0
+      ? [112 - sip*46, -104 - sip*92]
+      : [lerp(112, 138, bodyStiff), lerp(-104, -56, bodyStiff)];
+    const mugElbow = after < 0
+      ? [154 - sip*18, -46 - sip*48]
+      : [158, -28];
+
+    const charScale = lerp(1.0, 1.14, after > 0 ? easeOut(after / 1.1) : 0);
+    drawPip(c, {
+      x: 470, y: 1705, headD: 204 * charScale, t,
+      facing: 1,
+      lean: lerp(-0.02, -0.08, bodyStiff),
+      headTilt: lerp(0.06 * sip, -0.26, headUp),
+      eyeX: lerp(0.35, 0.52, eyesUp),
+      eyeY: lerp(0.0, -0.78, eyesUp),
+      pupilScale: lerp(1.0, 0.62, eyesUp),
+      expr, blink: isBlink,
+      hairLift: after > 0.22 ? Math.sin(clamp((after - 0.22)/0.38, 0, 1)*Math.PI) * 32 : 0,
+      sweat: after > 1.1,
+      rHand: mugHand, rElbow: mugElbow,
+      lHand: [-136, -24 - bodyStiff*12], lElbow: [-168, -86],
+      mug: true, mugTilt: after > 0.35 ? 0.22 * bodyStiff : -0.25 * sip,
+      steam: after < 0 ? 1.0 : lerp(1.0, 0.35, darken),
+      rimColor: after < 0 ? 'rgba(255,232,165,0.85)' : 'rgba(135,180,235,0.45)',
+    });
+
+    // Brief crisp white-to-dark flash on exact vanish frame
+    if (after >= 0 && after < 0.14) {
+      c.fillStyle = `rgba(255,250,230,${(1 - after/0.14) * 0.72})`;
+      c.fillRect(0, 0, W, H);
+    }
+  }
+
+  // SCENE 2: THE WORLD GOES DARK (6.66 -> 17.44s)
+  function renderScene2(c, t) {
+    const s = TIMELINE.scenes[2];
+    const localT = t - s.start;
+    const cutT = 13.05; // 3-frame dissolve from Space 8:20 Diagram -> City Lights Out!
+
+    if (t < cutT - 0.08) {
+      renderScene2A_Space(c, t, localT);
+    } else if (t > cutT + 0.08) {
+      renderScene2B_City(c, t);
+    } else {
+      const f = clamp((t - (cutT - 0.08)) / 0.16, 0, 1);
+      renderScene2A_Space(ctxA, t, localT);
+      renderScene2B_City(ctxB, t);
+      c.drawImage(bufA, 0, 0);
+      c.globalAlpha = f; c.drawImage(bufB, 0, 0); c.globalAlpha = 1;
+    }
+  }
+
+  function renderScene2A_Space(c, t, localT) {
+    drawPlate(c, PLATES.space, { zoom: 1.04 + localT*0.012, oy: -localT*8 });
+    drawStars(c, t, 0.85);
+
+    const prog = clamp(localT / 5.8, 0, 1); // 0 -> 1 over 5.8s representing 8:20 delay!
+    const sunX = 240, sunY = 560;
+    const earthX = 760, earthY = 980;
+
+    // Empty ghostly dashed ring where Sun used to be
+    c.save();
+    c.setLineDash([14, 12]);
+    c.strokeStyle = 'rgba(255, 207, 118, 0.45)';
+    c.lineWidth = 4;
+    c.beginPath(); c.arc(sunX, sunY, 96, 0, Math.PI*2); c.stroke();
+    c.setLineDash([]);
+    c.fillStyle = 'rgba(255, 207, 118, 0.78)';
+    c.font = "800 24px 'MontserratEB', sans-serif";
+    c.textAlign = 'center';
+    c.fillText('SUN GONE', sunX, sunY + 135);
+    c.restore();
+
+    // Beam path from Sun gap -> Earth showing the LAST packet of sunlight traveling!
+    const dx = earthX - sunX, dy = earthY - sunY;
+    const dist = Math.hypot(dx, dy);
+    const waveX = lerp(sunX, earthX, prog);
+    const waveY = lerp(sunY, earthY, prog);
+
+    // Remaining golden sunlight still heading to Earth
+    const bg = c.createLinearGradient(waveX, waveY, earthX, earthY);
+    bg.addColorStop(0, 'rgba(255,212,110,0.0)');
+    bg.addColorStop(0.15, 'rgba(255,212,110,0.72)');
+    bg.addColorStop(1, 'rgba(255,228,145,0.45)');
+    c.save();
+    c.strokeStyle = bg; c.lineWidth = 54; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(waveX, waveY); c.lineTo(earthX - dx/dist*95, earthY - dy/dist*95); c.stroke();
+    c.strokeStyle = 'rgba(255,245,205,0.82)'; c.lineWidth = 8;
+    c.beginPath(); c.moveTo(waveX, waveY); c.lineTo(earthX - dx/dist*95, earthY - dy/dist*95); c.stroke();
+    // Moving darkness wavefront edge perpendicular to ray
+    const ang = Math.atan2(dy, dx) + Math.PI/2;
+    c.strokeStyle = PAL.iceCyan; c.lineWidth = 5;
+    c.beginPath();
+    c.moveTo(waveX + Math.cos(ang)*52, waveY + Math.sin(ang)*52);
+    c.lineTo(waveX - Math.cos(ang)*52, waveY - Math.sin(ang)*52);
+    c.stroke();
+    c.restore();
+
+    // Earth (stays sunlit while wave hasn't hit, starts dimming as wave arrives!)
+    const hitAmt = easeOut((prog - 0.80) / 0.20);
+    drawEarth(c, earthX, earthY, 108, { freeze: 0, darkSide: lerp(0.18, 0.92, hitAmt), rot: t * 0.22 });
+
+    // Diegetic 8:20 -> 0:00 countdown timer badge!
+    const remSec = Math.max(0, Math.round((1 - prog) * 500));
+    const mm = String(Math.floor(remSec / 60)).padStart(2, '0');
+    const ss = String(remSec % 60).padStart(2, '0');
+    drawBadge(c, `${mm}:${ss}`, 'LIGHT TRAVEL DELAY', 540, 290, easeOut(localT / 0.5), hitAmt > 0.3 ? PAL.iceCyan : PAL.sunGold);
+  }
+
+  function renderScene2B_City(c, t) {
+    const offT = TIMELINE.lights_off_t; // 15.95s!
+    const after = t - offT;
+    const progCity = clamp((t - 13.05) / 4.4, 0, 1);
+
+    drawPlate(c, PLATES.city, { zoom: 1.04 + progCity * 0.08, oy: progCity * -26 });
+    drawStars(c, t, 0.90);
+
+    // Warm perspective-aligned city windows cascading OFF right around t = 15.95s!
+    for (const w of CITY_WINDOWS) {
+      const killAt = offT + (w.tOff - 0.35) * 0.95;
+      const isLit = t < killAt;
+      if (isLit || t < killAt + 0.08) {
+        c.save();
+        c.translate(w.x, w.y);
+        if (w.skew) c.transform(1, w.skew, 0, 1, 0, 0);
+        c.fillStyle = isLit ? PAL.winGold : '#FFFFFF';
+        c.globalAlpha = isLit ? 0.88 : 1.0;
+        c.fillRect(0, 0, w.w, w.h);
+        if (isLit && w.w >= 16) {
+          c.fillStyle = 'rgba(255,209,102,0.22)';
+          c.fillRect(-5, -5, w.w + 10, w.h + 10);
+        }
+        c.restore();
+      }
+    }
+
+    // Subtle eclipse darken across city as last sunlight ends
+    const darkAmt = easeOut(after / 0.65);
+    if (darkAmt > 0.01) {
+      c.fillStyle = `rgba(6, 9, 20, ${darkAmt * 0.48})`;
+      c.fillRect(0, 0, W, H);
+    }
+
+    // Dramatic silhouetted foreground rooftop ledge with Pip gazing up into empty indigo sky!
+    c.save();
+    c.fillStyle = '#0A0E1B';
+    c.strokeStyle = 'rgba(130, 165, 215, 0.25)'; c.lineWidth = 4;
+    c.beginPath();
+    c.moveTo(-20, 1345);
+    c.lineTo(390, 1320);
+    c.lineTo(690, 1322);
+    c.lineTo(1100, 1352);
+    c.lineTo(1100, 1940);
+    c.lineTo(-20, 1940);
+    c.closePath();
+    c.fill(); c.stroke();
+    c.restore();
+
+    drawPip(c, {
+      x: 540, y: 1325, headD: 132, t,
+      silhouette: true, shadow: false,
+      headTilt: -0.32,
+      lHand: [-96, -162], lElbow: [-122, -92],
+      rHand: [ 96, -168], rElbow: [ 124, -96],
+    });
+    // Subtle luminous rim glow & wondering eyes positioned accurately on tilted silhouette head
+    c.save();
+    c.strokeStyle = 'rgba(155, 198, 245, 0.36)'; c.lineWidth = 4;
+    c.beginPath(); c.arc(544, 962, 66, -Math.PI*0.88, -Math.PI*0.08); c.stroke();
+    c.fillStyle = 'rgba(240,248,255,0.95)';
+    c.beginPath(); c.arc(522, 956, 6.2, 0, Math.PI*2); c.fill();
+    c.beginPath(); c.arc(556, 948, 6.2, 0, Math.PI*2); c.fill();
+    c.restore();
+
+    // Subtle eclipse flash across upper sky as last sunlight ends
+    if (after >= 0 && after < 0.22) {
+      c.fillStyle = `rgba(15, 25, 48, ${(1 - after/0.22) * 0.45})`;
+      c.fillRect(0, 0, W, H);
+    }
+  }
+
+  // SCENE 3: THE TEMPERATURE COLLAPSE (17.44 -> 28.07s)
+  function renderScene3(c, t) {
+    const s = TIMELINE.scenes[3];
+    const localT = t - s.start;
+    const p = clamp(localT / (s.end - s.start), 0, 1);
+
+    drawPlate(c, PLATES.frozen, { zoom: lerp(1.03, 1.13, easeInOut(p)), ox: Math.sin(t*0.5)*10 });
+    drawStars(c, t, 0.72);
+
+    // Growing frost around edges & intensifying snowfall
+    const frostAmt = easeOut(p * 1.15);
+    drawSnow(c, t, lerp(0.45, 1.0, p), 1.2 + p*0.8);
+
+    // Diegetic vintage brass thermometer sliding steadily from +15°C -> -70°C!
+    const tempVal = Math.round(lerp(15, -70, easeInOut(p)));
+    const tx = 148, ty = 610, th = 410;
+    c.save();
+    c.fillStyle = 'rgba(11, 18, 34, 0.88)';
+    c.strokeStyle = PAL.iceCyan; c.lineWidth = 4;
+    c.beginPath(); c.roundRect(tx - 66, ty - 70, 132, th + 150, 38); c.fill(); c.stroke();
+    // Glass tube
+    c.fillStyle = '#142238';
+    c.beginPath(); c.roundRect(tx - 16, ty - 34, 32, th - 10, 16); c.fill();
+    // Mercury/alcohol column draining & shifting warm orange -> freezing cyan!
+    const colFrac = lerp(0.84, 0.14, easeInOut(p));
+    const colH = (th - 20) * colFrac;
+    const mercCol = p < 0.35 ? mixHex('#E85A3C', '#56B9F2', p/0.35) : '#8AE0FF';
+    c.fillStyle = mercCol;
+    c.beginPath(); c.roundRect(tx - 10, ty - 24 + (th - 20 - colH), 20, colH + 14, 10); c.fill();
+    c.beginPath(); c.arc(tx, ty + th + 2, 26, 0, Math.PI*2); c.fill();
+    // Crisp tick marks
+    c.strokeStyle = 'rgba(255,255,255,0.45)'; c.lineWidth = 2.5;
+    for (let k = 0; k <= 5; k++) {
+      const yy = ty - 20 + k * ((th - 30)/5);
+      c.beginPath(); c.moveTo(tx + 20, yy); c.lineTo(tx + 34, yy); c.stroke();
+    }
+    // Numeric readout with crisp padding
+    c.fillStyle = mercCol;
+    c.font = "800 30px 'MontserratEB', sans-serif";
+    c.textAlign = 'center';
+    c.fillText(`${tempVal > 0 ? '+' : ''}${tempVal}°C`, tx, ty + th + 54);
+    c.restore();
+
+    // Subtle "WEEKS LATER" badge appearing smoothly mid-scene
+    if (localT > 2.2) {
+      drawBadge(c, 'WEEKS LATER', 'GLOBAL COOLING', 765, 290, easeOut((localT - 2.2)/0.55), PAL.iceCyan);
+    }
+
+    // Pip shivering & hugging himself tightly in full layered winter gear!
+    const shiver = lerp(1.5, 6.2, p);
+    const blink = (t > 20.1 && t < 20.18) || (t > 24.8 && t < 24.88);
+    drawPip(c, {
+      x: 560, y: 1705, headD: 210, t,
+      winter: p > 0.16,
+      cold: easeOut(p * 1.3),
+      expr: 'cold', blink,
+      shiver, wind: 1.4,
+      lean: 0.03,
+      headTilt: Math.sin(t * 2.1) * 0.04,
+      eyeX: 0.05, eyeY: 0.08,
+      lHand: [ 58, -72], lElbow: [-126, -62],
+      rHand: [-58, -62], rElbow: [ 130, -58],
+      rimColor: 'rgba(157, 227, 255, 0.72)',
+    });
+
+    // Warm breath puff curling from mouth into freezing twilight air!
+    drawBreathPuff(c, 608, 1170, t, 1.9);
+
+    drawFrostOverlay(c, frostAmt);
+  }
+
+  // SCENE 4: LIFE WITHOUT SUNLIGHT (28.07 -> 36.15s)
+  function renderScene4(c, t) {
+    const s = TIMELINE.scenes[4];
+    const localT = t - s.start;
+    const p = clamp(localT / (s.end - s.start), 0, 1);
+
+    drawPlate(c, PLATES.forest, { zoom: lerp(1.02, 1.12, easeInOut(p)), ox: -localT*4 });
+
+    // Dying faint amber shaft fading smoothly into dark forest twilight
+    const shaftA = lerp(0.24, 0.02, easeOut(p * 1.2));
+    if (shaftA > 0.01) {
+      c.save();
+      c.fillStyle = `rgba(255,215,130,${shaftA})`;
+      c.beginPath();
+      c.moveTo(640, 0); c.lineTo(940, 0); c.lineTo(660, 1380); c.lineTo(420, 1380);
+      c.closePath(); c.fill();
+      c.restore();
+    }
+
+    // Subtle worried distant deer silhouette searching dark forest floor
+    c.save();
+    const deerX = lerp(310, 355, p), deerY = 985;
+    c.globalAlpha = 0.52;
+    c.strokeStyle = '#091119'; c.fillStyle = '#091119'; c.lineWidth = 7; c.lineCap = 'round';
+    c.beginPath(); c.ellipse(deerX, deerY, 44, 20, 0, 0, Math.PI*2); c.fill();
+    for (const lx of [-28, -16, 18, 30]) {
+      c.beginPath(); c.moveTo(deerX + lx, deerY + 12); c.lineTo(deerX + lx, deerY + 72); c.stroke();
+    }
+    const nod = Math.sin(t*1.2) * 8;
+    c.beginPath(); c.moveTo(deerX + 34, deerY - 6); c.lineTo(deerX + 66, deerY + 24 + nod); c.stroke();
+    c.beginPath(); c.ellipse(deerX + 74, deerY + 28 + nod, 16, 10, 0.3, 0, Math.PI*2); c.fill();
+    // Little antlers
+    c.lineWidth = 3.5;
+    c.beginPath(); c.moveTo(deerX + 68, deerY + 18 + nod); c.lineTo(deerX + 58, deerY - 10 + nod); c.stroke();
+    c.beginPath(); c.moveTo(deerX + 72, deerY + 16 + nod); c.lineTo(deerX + 80, deerY - 12 + nod); c.stroke();
+    c.restore();
+
+    // Terracotta pot with wilting green sprout seated squarely on mossy tree stump top (y=1445)!
+    const droop = easeInOut(p);
+    const leafCol = mixHex('#66C24E', '#8D6638', droop);
+    const potX = 560, potY = 1445;
+    c.save();
+    c.translate(potX, potY);
+    c.scale(1.32, 1.32);
+    // Contact shadow on stump rings
+    c.fillStyle = 'rgba(8,14,20,0.48)';
+    c.beginPath(); c.ellipse(0, 10, 62, 16, 0, 0, Math.PI*2); c.fill();
+    // Stem drooping progressively
+    c.strokeStyle = mixHex('#4EA63F', '#6B5130', droop);
+    c.lineWidth = 9; c.lineCap = 'round';
+    const topX = droop * 54, topY = -168 + droop * 96;
+    c.beginPath();
+    c.moveTo(0, -58);
+    c.quadraticCurveTo(droop * 14, -148, topX, topY);
+    c.stroke();
+    // Two expressive curling leaves
+    for (const [dir, sz] of [[-1, 1.0], [1, 0.85]]) {
+      c.save();
+      c.translate(topX, topY + 6);
+      c.rotate(dir * lerp(0.55, 1.55, droop));
+      c.fillStyle = leafCol; c.strokeStyle = PAL.ink; c.lineWidth = 4;
+      c.beginPath();
+      c.moveTo(0, 0);
+      c.quadraticCurveTo(dir*46*sz, -34*sz, dir*72*sz, 6*sz);
+      c.quadraticCurveTo(dir*36*sz, 26*sz, 0, 0);
+      c.fill(); c.stroke();
+      c.restore();
+    }
+    // Terracotta pot
+    c.fillStyle = '#B85D3B'; c.strokeStyle = PAL.ink; c.lineWidth = 4.5;
+    c.beginPath();
+    c.moveTo(-48, -58); c.lineTo(48, -58);
+    c.lineTo(34, 8); c.lineTo(-34, 8);
+    c.closePath(); c.fill(); c.stroke();
+    c.beginPath(); c.roundRect(-54, -72, 108, 22, 6); c.fill(); c.stroke();
+    c.restore();
+
+    // Fading falling autumn/dry leaves
+    for (const lf of LEAVES) {
+      const ly = (lf.y + t * lf.sp) % (H + 60) - 30;
+      const lx = lf.x + Math.sin(t * 2.1 + lf.ph) * 44;
+      c.save();
+      c.translate(lx, ly); c.rotate(Math.sin(t*2.4 + lf.ph)*0.7);
+      c.fillStyle = 'rgba(138, 92, 52, 0.72)'; c.strokeStyle = 'rgba(27,21,23,0.45)'; c.lineWidth = 2;
+      c.beginPath(); c.ellipse(0, 0, lf.r, lf.r*0.48, 0, 0, Math.PI*2); c.fill(); c.stroke();
+      c.restore();
+    }
+
+    // Pip standing beside the stump: eyes look DOWN FIRST -> head bows -> worried hand reaches!
+    const eyesDown = easeOut(localT / 0.45);
+    const headDown = easeOut((localT - 0.20) / 0.55);
+    const reach = easeOut((localT - 0.85) / 1.1);
+    drawPip(c, {
+      x: 270, y: 1680, headD: 202, t,
+      winter: true, cold: 0.45,
+      crouch: 0.16,
+      lean: lerp(0.06, 0.20, headDown),
+      headTilt: lerp(-0.02, 0.28, headDown),
+      eyeX: lerp(0.45, 0.65, eyesDown),
+      eyeY: lerp(0.0, 0.58, eyesDown),
+      expr: 'worried', blink: (t > 32.4 && t < 32.48),
+      wind: 0.55,
+      rHand: [lerp(132, 224, reach), lerp(-72, -112, reach)],
+      rElbow: [lerp(144, 166, reach), -122],
+      lHand: [-96, -24], lElbow: [-130, -80],
+      rimColor: 'rgba(135, 200, 225, 0.52)',
+    });
+  }
+
+  // SCENE 5: EARTH'S BIGGEST PROBLEM — GRAVITY LETS GO (36.15 -> 48.02s)
+  function renderScene5(c, t) {
+    const s = TIMELINE.scenes[5];
+    const localT = t - s.start;
+    const snapT = TIMELINE.gravity_snap_t; // 42.30s!
+    const after = t - snapT;
+
+    drawPlate(c, PLATES.space, { zoom: 1.03 + localT*0.008, ox: after > 0 ? -easeOut(after/4.5)*48 : 0 });
+    drawStars(c, t, 0.96);
+
+    // Orbital geometry centered mid-frame (Earth escapes UP-AND-RIGHT cleanly away from captions!)
+    const cx = 420, cy = 670, R = 240;
+    const omega = -0.82; // counter-clockwise!
+    const thetaSnap = 0.62; // tangent points straight UP-AND-RIGHT (+0.58, -0.81)!
+    const theta = after < 0 ? thetaSnap + after * omega : thetaSnap;
+
+    // Ghost ring of vanished Sun
+    c.save();
+    c.setLineDash([12, 10]);
+    c.strokeStyle = 'rgba(255, 207, 118, 0.42)';
+    c.lineWidth = 4;
+    c.beginPath(); c.arc(cx, cy, 56, 0, Math.PI*2); c.stroke();
+    c.setLineDash([]);
+    c.fillStyle = 'rgba(255, 207, 118, 0.78)';
+    c.font = "800 20px 'MontserratEB', sans-serif"; c.textAlign = 'center';
+    c.fillText('SUN GONE', cx, cy + 84);
+    c.restore();
+
+    // Dashed circular former orbit
+    c.save();
+    c.setLineDash([14, 14]);
+    c.strokeStyle = 'rgba(165, 212, 255, 0.34)';
+    c.lineWidth = 3.5;
+    c.beginPath(); c.arc(cx, cy, R, 0, Math.PI*2); c.stroke();
+    c.restore();
+
+    // Compute Earth position: counter-clockwise circular BEFORE snap -> STRAIGHT TANGENT after snap!
+    let ex = cx + Math.cos(theta) * R;
+    let ey = cy + Math.sin(theta) * R;
+    const tx = Math.sin(thetaSnap), ty = -Math.cos(thetaSnap); // straight UP-AND-RIGHT tangent!
+    const speed = R * Math.abs(omega) * 0.72;
+
+    if (after >= 0) {
+      ex = cx + Math.cos(thetaSnap) * R + tx * after * speed;
+      ey = cy + Math.sin(thetaSnap) * R + ty * after * speed;
+    }
+
+    // Gravity tether line pulling Earth inward -> SNAPS at snapT!
+    if (after < 0) {
+      c.save();
+      c.strokeStyle = 'rgba(157, 227, 255, 0.65)';
+      c.lineWidth = 4; c.setLineDash([8, 8]);
+      c.beginPath(); c.moveTo(cx, cy); c.lineTo(ex, ey); c.stroke();
+      c.restore();
+    } else if (after < 0.45) {
+      // Dramatic snap flash spark!
+      const sf = 1 - after/0.45;
+      c.save();
+      c.strokeStyle = `rgba(255,248,210,${sf})`;
+      c.lineWidth = 10 * sf;
+      c.beginPath();
+      c.arc(cx + Math.cos(thetaSnap)*R*0.5, cy + Math.sin(thetaSnap)*R*0.5, after*190, 0, Math.PI*2);
+      c.stroke();
+      c.restore();
+    }
+
+    // Tangent straight escape trajectory arrow after snap!
+    if (after > 0) {
+      const startX = cx + Math.cos(thetaSnap) * R;
+      const startY = cy + Math.sin(thetaSnap) * R;
+      c.save();
+      c.strokeStyle = '#FFB017'; c.lineWidth = 7; c.lineCap = 'round';
+      c.beginPath(); c.moveTo(startX, startY); c.lineTo(ex, ey); c.stroke();
+      // Glowing velocity arrow tip ahead of Earth
+      const tipX = ex + tx * 92, tipY = ey + ty * 92;
+      c.strokeStyle = 'rgba(255,176,23,0.78)'; c.lineWidth = 4.5;
+      c.beginPath(); c.moveTo(ex, ey); c.lineTo(tipX, tipY); c.stroke();
+      const ang = Math.atan2(ty, tx);
+      c.fillStyle = '#FFB017';
+      c.beginPath();
+      c.moveTo(tipX, tipY);
+      c.lineTo(tipX - Math.cos(ang - 0.5)*18, tipY - Math.sin(ang - 0.5)*18);
+      c.lineTo(tipX - Math.cos(ang + 0.5)*18, tipY - Math.sin(ang + 0.5)*18);
+      c.closePath(); c.fill();
+      c.restore();
+      drawBadge(c, 'STRAIGHT PATH', '~30 KM/S · NO ORBIT', 330, 220, easeOut(after/0.5), PAL.shirt);
+    } else {
+      const rem = Math.max(0, Math.round((snapT - t) / (snapT - s.start) * 500));
+      const mm = String(Math.floor(rem / 60)).padStart(2, '0');
+      const ss = String(rem % 60).padStart(2, '0');
+      drawBadge(c, `GRAVITY: ${mm}:${ss}`, 'STILL IN ORBIT', 540, 220, easeOut(localT/0.5), PAL.iceCyan);
+    }
+
+    // Draw drifting Earth (turning progressively icier as it escapes!)
+    const freezeE = after > 0 ? clamp(0.45 + after * 0.12, 0, 1) : 0.45;
+    drawEarth(c, ex, ey, 54, { freeze: freezeE, darkSide: 0.72, rot: t * 0.65 });
+
+    // Foreground Pip in clear glass space helmet visor observing Earth flying straight away!
+    const eyesTrackX = clamp((ex - 250) / 500, -0.2, 0.75);
+    const eyesTrackY = clamp((ey - 1080) / 800, -0.78, 0.1);
+    drawPip(c, {
+      x: 245, y: 1695, headD: 192, t,
+      winter: true, helmet: true, shadow: false,
+      headTilt: after > 0 ? -0.18 : -0.10,
+      eyeX: eyesTrackX, eyeY: eyesTrackY,
+      expr: after > 0 ? 'shocked' : 'awe',
+      blink: (t > 38.6 && t < 38.68),
+      rHand: [128, -130], rElbow: [152, -68],
+      rimColor: PAL.iceCyan,
+    });
+  }
+
+  // SCENE 6: THE FINAL REALIZATION (48.02 -> 57.92s)
+  function renderScene6(c, t) {
+    const s = TIMELINE.scenes[6];
+    const cutT = 53.35; // 4-frame dissolve to final haunting dark Earth in deep space!
+
+    if (t < cutT - 0.10) {
+      renderScene6A_Hill(c, t, s.start);
+    } else if (t > cutT + 0.10) {
+      renderScene6B_DriftingEarth(c, t, cutT);
+    } else {
+      const f = clamp((t - (cutT - 0.10)) / 0.20, 0, 1);
+      renderScene6A_Hill(ctxA, t, s.start);
+      renderScene6B_DriftingEarth(ctxB, t, cutT);
+      c.drawImage(bufA, 0, 0);
+      c.globalAlpha = f; c.drawImage(bufB, 0, 0); c.globalAlpha = 1;
+    }
+  }
+
+  function renderScene6A_Hill(c, t, sStart) {
+    const lt = clamp((t - sStart) / 5.3, 0, 1);
+    // Slow poetic camera push-in toward Pip's expressive face!
+    const zoom = lerp(1.02, 1.38, easeInOut(lt));
+    const blur = lerp(0, 5.5, easeInOut(lt)); // soft DOF background on close-up (SKILL.md!)
+    drawPlate(c, PLATES.hill, { zoom, ox: lerp(0, -18, lt), oy: lerp(0, 42, lt), blur });
+    drawStars(c, t, 0.94);
+    drawSnow(c, t, 0.52, 0.72);
+
+    const charScale = lerp(1.0, 1.38, easeInOut(lt));
+    const charY = lerp(1640, 1795, easeInOut(lt));
+    drawPip(c, {
+      x: 525, y: charY, headD: 172 * charScale, t,
+      winter: true, cold: 0.75, wind: 1.0,
+      headTilt: -0.22,
+      eyeX: 0.18, eyeY: -0.62,
+      expr: 'awe', blink: (t > 50.6 && t < 50.70),
+      rimColor: 'rgba(175, 224, 255, 0.85)',
+    });
+    drawBreathPuff(c, 555, charY - 460 * charScale, t, 2.3);
+  }
+
+  function renderScene6B_DriftingEarth(c, t, cutT) {
+    const lt = clamp((t - cutT) / (TIMELINE.total_duration - cutT), 0, 1);
+    drawPlate(c, PLATES.space, { zoom: lerp(1.0, 1.08, lt) });
+    drawStars(c, t, 0.96);
+
+    // Tiny frozen Earth drifting serenely away into endless darkness
+    const ex = lerp(495, 650, easeInOut(lt));
+    const ey = lerp(890, 740, easeInOut(lt));
+    const er = lerp(128, 72, easeInOut(lt));
+    drawEarth(c, ex, ey, er, { freeze: 0.96, darkSide: 0.82, rot: t * 0.14 });
+
+    // Haunting final thought-provoking card cleanly positioned above caption safe zone!
+    const titleA = easeOut((lt - 0.18) / 0.35);
+    if (titleA > 0.01) {
+      c.save();
+      c.globalAlpha = titleA;
+      c.textAlign = 'center';
+      c.font = "800 54px 'MontserratEB', sans-serif";
+      c.lineJoin = 'round';
+      c.strokeStyle = PAL.ink; c.lineWidth = 10;
+      c.strokeText('8 MINUTES.', W/2, 345);
+      c.fillStyle = PAL.sunGold;
+      c.fillText('8 MINUTES.', W/2, 345);
+
+      c.font = "700 34px 'MontserratB', sans-serif";
+      c.lineWidth = 8;
+      c.strokeText('WHAT WOULD YOU DO?', W/2, 412);
+      c.fillStyle = '#FFFFFF';
+      c.fillText('WHAT WOULD YOU DO?', W/2, 412);
+      c.restore();
+    }
+  }
+
+  // Master Frame Renderer with 3-frame / 4-frame SKILL.md Dissolves + Exact Captions + Film Grain
+  const SC_FUNCS = {
+    1: renderScene1, 2: renderScene2, 3: renderScene3,
+    4: renderScene4, 5: renderScene5, 6: renderScene6,
+  };
+
+  function getSceneAt(t) {
+    for (let s = 1; s <= 6; s++) {
+      if (t < TIMELINE.scenes[s].end) return s;
+    }
+    return 6;
+  }
+
+  function drawCaptions(c, t) {
+    const active = TIMELINE.captions.find(cap => t >= cap.start - 0.02 && t <= cap.end + 0.04);
+    if (!active) return;
+
+    // Subtle crisp punch-in pop on word-group swap (3 frames!)
+    const age = t - active.start;
+    const pop = age < 0.10 ? lerp(1.07, 1.0, easeOut(age / 0.10)) : 1.0;
+
+    // EXACT ./01-ink-stickman/SKILL.md spec:
+    // "white Montserrat ExtraBold at 74 pixels, a 12-pixel black stroke, and a soft shadow.
+    //  Their centre sits at 70.3% of frame height."
+    const capY = H * 0.703; // 1349.76 px!
+    c.save();
+    c.translate(W/2, capY);
+    c.scale(pop, pop);
+    c.font = "800 74px 'MontserratEB', sans-serif";
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.lineJoin = 'round';
+    c.miterLimit = 2;
+
+    // Word wrap cleanly if a chunk exceeds 920px safe width
+    const words = active.text.split(' ');
+    const lines = [];
+    let cur = '';
+    for (const w of words) {
+      const test = cur ? cur + ' ' + w : w;
+      if (c.measureText(test).width > 920 && cur) { lines.push(cur); cur = w; }
+      else cur = test;
+    }
+    if (cur) lines.push(cur);
+
+    const lh = 86;
+    const startY = -((lines.length - 1) * lh) / 2;
+    lines.forEach((ln, idx) => {
+      const ly = startY + idx * lh;
+      // Soft drop shadow
+      c.save();
+      c.shadowColor = 'rgba(0, 0, 0, 0.65)';
+      c.shadowBlur = 16;
+      c.shadowOffsetY = 7;
+      c.strokeStyle = PAL.ink;
+      c.lineWidth = 12;
+      c.strokeText(ln, 0, ly);
+      c.restore();
+
+      // Crisp 12px black ink stroke + pure white fill
+      c.strokeStyle = '#000000';
+      c.lineWidth = 12;
+      c.strokeText(ln, 0, ly);
+      c.fillStyle = '#FFFFFF';
+      c.fillText(ln, 0, ly);
+    });
+    c.restore();
+  }
+
+  function renderAtTime(t) {
+    t = clamp(t, 0, TIMELINE.total_duration);
+    const s = getSceneAt(t);
+
+    // Check 4-frame dissolve (0.14s) across scene cuts per SKILL.md!
+    const halfD = 0.09;
+    let inDissolve = false;
+    if (s < 6 && t > TIMELINE.scenes[s].end - halfD) {
+      const f = clamp((t - (TIMELINE.scenes[s].end - halfD)) / (halfD * 2), 0, 1);
+      ctxA.clearRect(0, 0, W, H); SC_FUNCS[s](ctxA, t);
+      ctxB.clearRect(0, 0, W, H); SC_FUNCS[s+1](ctxB, t);
+      ctx.drawImage(bufA, 0, 0);
+      ctx.globalAlpha = f; ctx.drawImage(bufB, 0, 0); ctx.globalAlpha = 1;
+      inDissolve = true;
+    } else if (s > 1 && t < TIMELINE.scenes[s].start + halfD) {
+      const f = clamp((t - (TIMELINE.scenes[s].start - halfD)) / (halfD * 2), 0, 1);
+      ctxA.clearRect(0, 0, W, H); SC_FUNCS[s-1](ctxA, t);
+      ctxB.clearRect(0, 0, W, H); SC_FUNCS[s](ctxB, t);
+      ctx.drawImage(bufA, 0, 0);
+      ctx.globalAlpha = f; ctx.drawImage(bufB, 0, 0); ctx.globalAlpha = 1;
+      inDissolve = true;
+    }
+    if (!inDissolve) {
+      ctx.clearRect(0, 0, W, H);
+      SC_FUNCS[s](ctx, t);
+    }
+
+    // Subtle cinema vignette + hand-drawn paper grain
+    const vig = ctx.createRadialGradient(W/2, H/2, W*0.42, W/2, H/2, H*0.64);
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(1, 'rgba(5,7,18,0.42)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.save();
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = grainPattern;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+
+    // Animated Montserrat ExtraBold captions (70.3% height)
+    drawCaptions(ctx, t);
+
+    // Gentle fade to black at final 0.5s
+    if (t > TIMELINE.total_duration - 0.55) {
+      ctx.fillStyle = `rgba(5,7,18,${clamp((t - (TIMELINE.total_duration - 0.55))/0.55, 0, 1)})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+  }
+
+  // Model Sheet Renderer (for QA / reference documentation!)
+  function renderModelSheet() {
+    ctx.fillStyle = '#F7F5F0';
+    ctx.fillRect(0, 0, W, H);
+    // Subtle drafting grid
+    ctx.strokeStyle = 'rgba(27,21,23,0.08)'; ctx.lineWidth = 2;
+    for (let x = 0; x < W; x += 60) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    for (let y = 0; y < H; y += 60) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+    ctx.fillStyle = PAL.ink; ctx.textAlign = 'center';
+    ctx.font = "800 54px 'MontserratEB', sans-serif";
+    ctx.fillText('PIP — MODEL SHEET', W/2, 95);
+    ctx.font = "700 24px 'MontserratB', sans-serif";
+    ctx.fillStyle = '#554A4D';
+    ctx.fillText('Torso 0.77×H · Legs 1.10×H · Stroke 4.3%×H · 9:16 Spec', W/2, 145);
+
+    // Standard Morning, Winter, Space Visor poses
+    drawPip(ctx, { x: 210, y: 800, headD: 120, expr: 'happy', mug: true, rHand: [95, -90], rElbow: [120, -40], shadowAlpha: 0.16 });
+    drawPip(ctx, { x: 540, y: 800, headD: 120, expr: 'shocked', hairLift: 20, eyeY: -0.65, pupilScale: 0.65, sweat: true, shadowAlpha: 0.16 });
+    drawPip(ctx, { x: 870, y: 800, headD: 120, winter: true, cold: 0.65, expr: 'cold', shiver: 0, lHand: [36, -42], rHand: [-36, -38], lElbow: [-84, -40], rElbow: [84, -40], shadowAlpha: 0.16 });
+
+    ctx.fillStyle = PAL.ink; ctx.font = "700 24px 'MontserratB', sans-serif";
+    ctx.fillText('MORNING', 210, 860); ctx.fillText('SHOCKED', 540, 860); ctx.fillText('WINTER GEAR', 870, 860);
+
+    // Expression & Close-up Row (including Helmet)
+    drawPip(ctx, { x: 270, y: 1410, headD: 135, winter: true, expr: 'worried', crouch: 0.45, eyeX: 0.4, eyeY: 0.4, shadowAlpha: 0.16 });
+    drawPip(ctx, { x: 770, y: 1380, headD: 135, winter: true, helmet: true, expr: 'awe', eyeY: -0.35, shadow: false });
+    ctx.fillStyle = PAL.ink; ctx.font = "700 24px 'MontserratB', sans-serif";
+    ctx.fillText('WORRIED / CROUCH', 270, 1475); ctx.fillText('SPACE VISOR', 770, 1475);
+
+    // Palette Swatches
+    const swatches = [
+      ['Ink', PAL.ink], ['Face', PAL.face], ['Shirt', PAL.shirt],
+      ['Overalls', PAL.overalls], ['Scarf', PAL.scarf], ['Cream', PAL.cream],
+      ['Teal', PAL.tealDark], ['Ice', PAL.iceCyan]
+    ];
+    swatches.forEach(([label, col], i) => {
+      const sx = 86 + i * 116, sy = 1650;
+      ctx.fillStyle = col; ctx.strokeStyle = PAL.ink; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.roundRect(sx, sy, 92, 92, 16); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = PAL.ink; ctx.font = "700 20px 'MontserratB', sans-serif";
+      ctx.fillText(label, sx + 46, sy + 124);
+    });
+  }
+
+  // Expose API to Playwright headless renderer
+  window.setTimeline = (tl) => { TIMELINE = tl; };
+  window.renderFrame = (t) => { renderAtTime(t); return true; };
+  window.renderModelSheet = () => { renderModelSheet(); return true; };
+
+  // Support quick manual browser inspection via query params
+  const qp = new URLSearchParams(window.location.search);
+  const mode = qp.get('mode');
+  window.addEventListener('load', () => {
+    const check = () => {
+      if (!window.assetsReady) return setTimeout(check, 50);
+      if (mode === 'modelsheet') renderModelSheet();
+      else renderAtTime(parseFloat(qp.get('t') || '0'));
+    };
+    check();
+  });
+})();
+</script>
+</body>
+</html>

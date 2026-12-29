@@ -1,0 +1,507 @@
+{
+  "total_duration": 57.92,
+  "scenes": {
+    "1": {
+      "start": 0.0,
+      "end": 6.657,
+      "duration": 6.657
+    },
+    "2": {
+      "start": 6.657,
+      "end": 17.443,
+      "duration": 10.786
+    },
+    "3": {
+      "start": 17.443,
+      "end": 28.072,
+      "duration": 10.629
+    },
+    "4": {
+      "start": 28.072,
+      "end": 36.145,
+      "duration": 8.073
+    },
+    "5": {
+      "start": 36.145,
+      "end": 48.022,
+      "duration": 11.877
+    },
+    "6": {
+      "start": 48.022,
+      "end": 57.92,
+      "duration": 9.898
+    }
+  },
+  "lines": [
+    {
+      "id": "s1_1",
+      "scene": 1,
+      "text": "What if you woke up tomorrow... and the Sun had completely disappeared?",
+      "file": "/home/antigravity/sun-disappeared-project/audio/vo_lines/s1_1.wav",
+      "start": 0.25,
+      "end": 3.431,
+      "duration": 3.181,
+      "pause_after": 1.35,
+      "captions": [
+        {
+          "text": "What if you",
+          "start": 0.25,
+          "end": 0.78
+        },
+        {
+          "text": "woke up tomorrow...",
+          "start": 0.78,
+          "end": 1.6
+        },
+        {
+          "text": "and the Sun",
+          "start": 1.6,
+          "end": 2.13
+        },
+        {
+          "text": "had completely disappeared?",
+          "start": 2.13,
+          "end": 3.431
+        }
+      ]
+    },
+    {
+      "id": "s1_2",
+      "scene": 1,
+      "text": "Just gone... without a sound.",
+      "file": "/home/antigravity/sun-disappeared-project/audio/vo_lines/s1_2.wav",
+      "start": 4.781,
+      "end": 6.082,
+      "duration": 1.3,
+      "pause_after": 1.15,
+      "captions": [
+        {
+          "text": "Just gone...",
+          "start": 4.781,
+          "end": 5.281
+        },
+        {
+          "text": "without a sound.",
+          "start": 5.281,
+          "end": 6.082
+        }
+      ]
+    },
+    {
+      "id": "s2_1",
+      "scene": 2,
+      "text": "Surprisingly, Earth wouldn't go dark right away.",
+      "file": "/home/antigravity/sun-disappeared-project/audio/vo_lines/s2_1.wav",
+      "start": 7.232,
+      "end": 9.693,
+      "duration": 2.461,
+      "pause_after": 0.35,
+      "captions": [
+        {
+          "text": "Surprisingly,",
+          "start": 7.232,
+          "end": 7.927
+        },
+        {
+          "text": "Earth wouldn't go",
+          "start": 7.927,
+          "end": 8.837
+        },
+        {
+          "text": "dark right away.",
+          "start": 8.837,
+          "end": 9.693
+        }
+      ]
+    },
+    {
+      "id": "s2_2",
+      "scene": 2,
+      "text": "Sunlight takes eight minutes and twenty seconds to reach us, so everything still looks completely normal.",
+      "file": "/home/antigravity/sun-disappeared-project/audio/vo_lines/s2_2.wav",
+      "start": 10.043,
+      "end": 14.896,
+      "duration": 4.853,
+      "pause_after": 0.45,
+      "captions": [
+        {
+          "text": "Sunlight takes eight",
+          "start": 10.043,
+          "end": 11.014
+        },
+        {
+          "text": "minutes and twenty",
+          "start": 11.014,
+          "end": 11.887
+        },
+        {
+          "text": "seconds to reach",
+          "start": 11.887,
+          "end": 12.664
+        },
+        {
+          "text": "us,",
+          "start": 12.664,
+          "end": 12.809
+        },
+        {
+          "text": "so everything still",
+          "start": 12.809,
+          "end": 13.731
+        },
+        {
+          "text": "looks completely normal.",
+          "start": 13.731,
+          "end": 14.896
+        }
+      ]
+    },
+    {
+      "id": "s2_3",
+      "scene": 2,
+      "text": "Then, the sky switches off.",
+      "file": "/home/antigravity/sun-disappeared-project/audio/vo_lines/s2_3.wav",
+      "start": 15.346,
+      "end": 17.018,
+      "duration": 1.672,
+      "pause_after": 0.85,
+      "captions": [
+        {
+          "text": "Then,",
+          "start": 15.346,
+          "end": 15.681
+        },
+        {
+          "text": "the sky",
+          "start": 15.681,
+          "end": 16.149
+        },
+        {
+          "text": "switches off.",
+          "start": 16.149,
+          "end": 17.018
+        }
+      ]
+    },
+    {
+      "id": "s3_1",
+      "scene": 3,
+      "text": "Earth wouldn't freeze instantly, either.",
+      "file": "/home/antigravity/sun-disappeared-project/audio/vo_lines/s3_1.wav",
+      "start": 17.868,
+      "end": 19.761,
+      "duration": 1.893,
+      "pause_after": 0.35,
+      "captions": [
+        {
+          "text": "Earth wouldn't freeze",
+          "start": 17.868,
+          "end": 18.887
+        },
+        {
+          "text": "instantly, either.",
+          "start": 18.887,
+          "end": 19.761
+        }
+      ]
+    },
+    {
+      "id": "s3_2",
+      "scene": 3,
+      "text": "But without incoming warmth, temperatures drop relentlessly, day after day.",
+      "file": "/home/antigravity/sun-disappeared-project/audio/vo_lines/s3_2.wav",
+      "start": 20.111,
+      "end": 23.965,
+      "duration": 3.855,
+      "pause_after": 0.4,
+      "captions": [
+        {
+          "text": "But without incoming",
+          "start": 20.111,
+          "end": 21.181
+        },
+        {
+          "text": "warmth,",
+          "start": 21.181,
+          "end": 21.556
+        },
+        {
+          "text": "temperatures drop relentlessly,",
+          "start": 21.556,
+          "end": 23.216
+        },
+        {
+          "text": "day after day.",
+          "start": 23.216,
+          "end": 23.965
+        }
+      ]
+    },
+    {
+      "id": "s3_3",
+      "scene": 3,
+      "text": "Within weeks, entire cities lock beneath ice and snow.",
+      "file": "/home/antigravity/sun-disappeared-project/audio/vo_lines/s3_3.wav",
+      "start": 24.365,
+      "end": 27.697,
+      "duration": 3.332,
+      "pause_after": 0.75,
+      "captions": [
+        {
+          "text": "Within weeks,",
+          "start": 24.365,
+          "end": 25.215
+        },
+        {
+          "text": "entire cities lock",
+          "start": 25.215,
+          "end": 26.391
+        },
+        {
+          "text": "beneath ice",
+          "start": 26.391,
+          "end": 27.109
+        },
+        {
+          "text": "and snow.",
+          "start": 27.109,
+          "end": 27.697
+        }
+      ]
+    },
+    {
+      "id": "s4_1",
+      "scene": 4,
+      "text": "Without sunlight, photosynthesis shuts down.",
+      "file": "/home/antigravity/sun-disappeared-project/audio/vo_lines/s4_1.wav",
+      "start": 28.447,
+      "end": 30.92,
+      "duration": 2.473,
+      "pause_after": 0.38,
+      "captions": [
+        {
+          "text": "Without sunlight,",
+          "start": 28.447,
+          "end": 29.425
+        },
+        {
+          "text": "photosynthesis shuts down.",
+          "start": 29.425,
+          "end": 30.92
+        }
+      ]
+    },
+    {
+      "id": "s4_2",
+      "scene": 4,
+      "text": "Plants wither, forests fall silent, and entire food chains begin to unravel.",
+      "file": "/home/antigravity/sun-disappeared-project/audio/vo_lines/s4_2.wav",
+      "start": 31.3,
+      "end": 35.77,
+      "duration": 4.47,
+      "pause_after": 0.75,
+      "captions": [
+        {
+          "text": "Plants wither,",
+          "start": 31.3,
+          "end": 32.17
+        },
+        {
+          "text": "forests fall silent,",
+          "start": 32.17,
+          "end": 33.411
+        },
+        {
+          "text": "and entire food",
+          "start": 33.411,
+          "end": 34.342
+        },
+        {
+          "text": "chains begin",
+          "start": 34.342,
+          "end": 35.087
+        },
+        {
+          "text": "to unravel.",
+          "start": 35.087,
+          "end": 35.77
+        }
+      ]
+    },
+    {
+      "id": "s5_1",
+      "scene": 5,
+      "text": "Yet the biggest problem happens far above your head.",
+      "file": "/home/antigravity/sun-disappeared-project/audio/vo_lines/s5_1.wav",
+      "start": 36.52,
+      "end": 38.796,
+      "duration": 2.276,
+      "pause_after": 0.35,
+      "captions": [
+        {
+          "text": "Yet the biggest",
+          "start": 36.52,
+          "end": 37.203
+        },
+        {
+          "text": "problem happens far",
+          "start": 37.203,
+          "end": 38.068
+        },
+        {
+          "text": "above your head.",
+          "start": 38.068,
+          "end": 38.796
+        }
+      ]
+    },
+    {
+      "id": "s5_2",
+      "scene": 5,
+      "text": "After those same eight minutes and twenty seconds, the Sun's gravity lets go too.",
+      "file": "/home/antigravity/sun-disappeared-project/audio/vo_lines/s5_2.wav",
+      "start": 39.146,
+      "end": 42.838,
+      "duration": 3.692,
+      "pause_after": 0.42,
+      "captions": [
+        {
+          "text": "After those same",
+          "start": 39.146,
+          "end": 39.913
+        },
+        {
+          "text": "eight minutes and",
+          "start": 39.913,
+          "end": 40.728
+        },
+        {
+          "text": "twenty seconds,",
+          "start": 40.728,
+          "end": 41.448
+        },
+        {
+          "text": "the Sun's gravity",
+          "start": 41.448,
+          "end": 42.263
+        },
+        {
+          "text": "lets go too.",
+          "start": 42.263,
+          "end": 42.838
+        }
+      ]
+    },
+    {
+      "id": "s5_3",
+      "scene": 5,
+      "text": "Instead of orbiting, Earth flies straight off into deep space on its existing path.",
+      "file": "/home/antigravity/sun-disappeared-project/audio/vo_lines/s5_3.wav",
+      "start": 43.258,
+      "end": 47.647,
+      "duration": 4.389,
+      "pause_after": 0.75,
+      "captions": [
+        {
+          "text": "Instead of orbiting,",
+          "start": 43.258,
+          "end": 44.369
+        },
+        {
+          "text": "Earth flies straight",
+          "start": 44.369,
+          "end": 45.48
+        },
+        {
+          "text": "off into deep",
+          "start": 45.48,
+          "end": 46.202
+        },
+        {
+          "text": "space on its",
+          "start": 46.202,
+          "end": 46.869
+        },
+        {
+          "text": "existing path.",
+          "start": 46.869,
+          "end": 47.647
+        }
+      ]
+    },
+    {
+      "id": "s6_1",
+      "scene": 6,
+      "text": "Our planet becomes a silent, frozen wanderer drifting between the stars.",
+      "file": "/home/antigravity/sun-disappeared-project/audio/vo_lines/s6_1.wav",
+      "start": 48.397,
+      "end": 52.217,
+      "duration": 3.82,
+      "pause_after": 0.65,
+      "captions": [
+        {
+          "text": "Our planet becomes",
+          "start": 48.397,
+          "end": 49.393
+        },
+        {
+          "text": "a silent,",
+          "start": 49.393,
+          "end": 49.891
+        },
+        {
+          "text": "frozen wanderer drifting",
+          "start": 49.891,
+          "end": 51.22
+        },
+        {
+          "text": "between the stars.",
+          "start": 51.22,
+          "end": 52.217
+        }
+      ]
+    },
+    {
+      "id": "s6_2",
+      "scene": 6,
+      "text": "If you only had those last eight minutes of sunlight... what would you do?",
+      "file": "/home/antigravity/sun-disappeared-project/audio/vo_lines/s6_2.wav",
+      "start": 52.867,
+      "end": 56.025,
+      "duration": 3.158,
+      "pause_after": 1.55,
+      "captions": [
+        {
+          "text": "If you only",
+          "start": 52.867,
+          "end": 53.385
+        },
+        {
+          "text": "had those last",
+          "start": 53.385,
+          "end": 54.045
+        },
+        {
+          "text": "eight minutes of",
+          "start": 54.045,
+          "end": 54.799
+        },
+        {
+          "text": "sunlight...",
+          "start": 54.799,
+          "end": 55.223
+        },
+        {
+          "text": "what would",
+          "start": 55.223,
+          "end": 55.695
+        },
+        {
+          "text": "you do?",
+          "start": 55.695,
+          "end": 56.025
+        }
+      ]
+    }
+  ]
+}
