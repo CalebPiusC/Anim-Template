@@ -19,20 +19,47 @@ Start here: **[`doc/README.md`](doc/README.md)** — a complete, step-by-step pl
 
 ## Quick Start
 
-```bash
-# 1. Install system & Python dependencies (Ubuntu/Debian)
-sudo apt-get update && sudo apt-get install -y ffmpeg
-pip install numpy scipy pillow playwright piper-tts
-python3 -m playwright install chromium   # or point to system /usr/bin/google-chrome
+### 1. Install system dependencies
 
-# 2. Download Piper voice model (not committed; 61 MB)
+**Ubuntu / Debian:**
+```bash
+sudo apt-get update && sudo apt-get install -y ffmpeg
+```
+
+**Windows:**
+- Install [FFmpeg](https://ffmpeg.org/download.html) and add it to your `PATH`
+- Install [Google Chrome](https://www.google.com/chrome/) (or use Playwright's bundled Chromium)
+
+**macOS:**
+```bash
+brew install ffmpeg
+```
+
+### 2. Install Python dependencies
+
+```bash
+pip install -r requirements.txt
+python -m playwright install chromium
+```
+
+### 3. Download Piper voice model (not committed; 61 MB)
+
+```bash
 mkdir -p assets/voices
 curl -sL "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium.onnx" -o assets/voices/ryan.onnx
 curl -sL "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium.onnx.json" -o assets/voices/ryan.onnx.json
-
-# 3. Build voiceover -> soundtrack -> preview contact sheet -> full MP4
-python3 scripts/01_generate_vo.py
-python3 scripts/02_build_soundtrack.py
-python3 scripts/03_render_video.py --mode preview
-python3 scripts/03_render_video.py --mode full
 ```
+
+### 4. Build voiceover -> soundtrack -> preview contact sheet -> full MP4
+
+```bash
+python scripts/01_generate_vo.py
+python scripts/02_build_soundtrack.py
+python scripts/03_render_video.py --mode preview
+python scripts/03_render_video.py --mode full
+```
+
+### Cross-platform notes
+
+- All scripts resolve paths relative to the repository root, so they work from any checkout location.
+- `scripts/03_render_video.py` uses Playwright's bundled Chromium by default. To use a system Chrome/Chromium instead, pass `--chrome-path "/path/to/chrome"` (e.g. `"/usr/bin/google-chrome"` on Linux or `"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"` on Windows).

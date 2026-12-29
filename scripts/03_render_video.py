@@ -13,11 +13,11 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 from playwright.sync_api import sync_playwright
 
-BASE = Path("/home/antigravity/sun-disappeared-project")
-HTML_URL = (BASE / "src/animation_engine.html").resolve().as_uri()
-AUDIO_WAV = BASE / "audio/master_audio.wav"
-OUT_MP4 = BASE / "output/What_If_The_Sun_Disappeared.mp4"
-PREVIEW_DIR = BASE / "scratch/previews"
+BASE = Path(__file__).resolve().parent.parent
+HTML_URL = (BASE / "src" / "animation_engine.html").resolve().as_uri()
+AUDIO_WAV = BASE / "audio" / "master_audio.wav"
+OUT_MP4 = BASE / "output" / "What_If_The_Sun_Disappeared.mp4"
+PREVIEW_DIR = BASE / "scratch" / "previews"
 
 FPS = 30
 
@@ -44,6 +44,11 @@ def wait_ready(page):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", choices=["preview", "full"], default="preview")
+    ap.add_argument(
+        "--chrome-path",
+        default=None,
+        help="Path to Chrome/Chromium executable (defaults to Playwright's bundled Chromium)",
+    )
     args = ap.parse_args()
 
     tl = build_timeline()
@@ -54,10 +59,17 @@ def main():
     os.makedirs(OUT_MP4.parent, exist_ok=True)
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(
-            executable_path="/usr/bin/google-chrome",
-            args=["--no-sandbox", "--disable-dev-shm-usage", "--allow-file-access-from-files"],
-        )
+        launch_kwargs = {
+            "args": [
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                "--allow-file-access-from-files",
+            ],
+        }
+        if args.chrome_path:
+            launch_kwargs["executable_path"] = args.chrome_path
+
+        browser = p.chromium.launch(**launch_kwargs)
         page = browser.new_page(viewport={"width": 1080, "height": 1920}, device_scale_factor=1)
         page.goto(HTML_URL)
         wait_ready(page)

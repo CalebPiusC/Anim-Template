@@ -5,16 +5,16 @@ and broadcast-leveled narration mixer (48kHz stereo) for
 "What If the Sun Suddenly Disappeared?"
 """
 import json
-import os
 import subprocess
 import wave
+from pathlib import Path
 import numpy as np
 from scipy.signal import butter, sosfilt
 
-BASE = "/home/antigravity/sun-disappeared-project"
+BASE = Path(__file__).resolve().parent.parent
 SR = 48000
 
-with open(f"{BASE}/audio/vo_manifest.json", "r") as f:
+with open(BASE / "audio" / "vo_manifest.json", "r") as f:
     manifest = json.load(f)
 
 TOTAL_DUR = float(manifest["total_duration"])
@@ -283,8 +283,8 @@ mix = np.tanh(mix * 1.05) * 0.92
 fade_n = int(0.6 * SR)
 mix[-fade_n:] *= np.linspace(1.0, 0.0, fade_n, dtype=np.float32)[:, None]
 
-raw_wav = f"{BASE}/audio/master_raw.wav"
-final_wav = f"{BASE}/audio/master_audio.wav"
+raw_wav = BASE / "audio" / "master_raw.wav"
+final_wav = BASE / "audio" / "master_audio.wav"
 with wave.open(raw_wav, "wb") as w:
     w.setnchannels(2)
     w.setsampwidth(2)

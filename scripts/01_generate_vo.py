@@ -7,11 +7,12 @@ import json
 import os
 import subprocess
 import wave
+from pathlib import Path
 
-BASE = "/home/antigravity/sun-disappeared-project"
-VOICE_MODEL = f"{BASE}/assets/voices/ryan.onnx"
-OUT_DIR = f"{BASE}/audio/vo_lines"
-os.makedirs(OUT_DIR, exist_ok=True)
+BASE = Path(__file__).resolve().parent.parent
+VOICE_MODEL = BASE / "assets" / "voices" / "ryan.onnx"
+OUT_DIR = BASE / "audio" / "vo_lines"
+OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # (id, scene, pause_after_s, text, length_scale)
 # Carefully paced for dramatic suspense and ~58.0s total duration matching the 6-scene structure.
@@ -140,7 +141,7 @@ for s in range(1, 7):
     scene_ranges[s] = {"start": s_start, "end": s_end, "duration": round(s_end - s_start, 3)}
     print(f"Scene {s}: {s_start:6.2f}s -> {s_end:6.2f}s ({s_end - s_start:.2f}s)")
 
-out_json = f"{BASE}/audio/vo_manifest.json"
+out_json = BASE / "audio" / "vo_manifest.json"
 with open(out_json, "w") as f:
     json.dump({"total_duration": total_duration, "scenes": scene_ranges, "lines": manifest}, f, indent=2)
 print(f"Wrote {out_json}")
